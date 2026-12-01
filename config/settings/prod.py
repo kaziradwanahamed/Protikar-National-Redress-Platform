@@ -23,3 +23,14 @@ if RENDER_EXTERNAL_HOSTNAME:
 CSRF_TRUSTED_ORIGINS = list(
     dict.fromkeys([*env.list("CSRF_TRUSTED_ORIGINS", default=[]), *RENDER_TRUSTED_ORIGINS])
 )
+
+# ---------------------------------------------------------------------------
+# Static files via WhiteNoise (no external CDN/bucket needed on Render).
+# The WhiteNoiseMiddleware + CompressedManifestStaticFilesStorage are wired in
+# base.py; here we set the production caching headers for the hashed assets.
+# ---------------------------------------------------------------------------
+STORAGES["staticfiles"] = {  # noqa: F405  (STORAGES provided by base via * import)
+    "BACKEND": "whitenoise.storage.CompressedManifestStaticFilesStorage",
+}
+# Hashed filenames are content-addressed, so they can be cached immutably.
+WHITENOISE_MAX_AGE = 31536000  # 1 year

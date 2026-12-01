@@ -9,3 +9,7 @@ media/
 .pytest_cache/
 .ruff_cache/
 .DS_Store
+
+# Trained JanataVoice AI models (~197MB) — deployed to Modal from local,
+# never pushed to GitHub. Django reaches the AI service over HTTP.
+ai_service/models/*.joblib

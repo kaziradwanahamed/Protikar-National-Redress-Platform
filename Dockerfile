@@ -44,12 +44,16 @@ RUN pip install --no-cache-dir --no-index --find-links=/wheels -r requirements.t
     && rm -rf /wheels
 
 COPY --chown=app:app . /app
-RUN mkdir -p /app/staticfiles /app/media && chown -R app:app /app /app/staticfiles /app/media
+RUN mkdir -p /app/staticfiles /app/media \
+    && chmod +x /app/render_start.sh \
+    && chown -R app:app /app /app/staticfiles /app/media
 
 USER app
 EXPOSE 8000
 
-HEALTHCHECK --interval=30s --timeout=5s --start-period=20s --retries=3 \
-    CMD curl -fsS http://127.0.0.1:8000/healthz/ || exit 1
+HEALTHCHECK --interval=30s --timeout=5s --start-period=45s --retries=3 \
+    CMD curl -fsS "http://127.0.0.1:${PORT:-8000}/healthz/" || exit 1
 
-CMD ["daphne", "-b", "0.0.0.0", "-p", "8000", "--proxy-headers", "config.asgi:application"]
+# Render Docker Web Service entrypoint: migrate + collectstatic + Gunicorn on $PORT.
+# docker-compose overrides this with a Daphne/ASGI command for local websockets.
+CMD ["bash", "render_start.sh"]

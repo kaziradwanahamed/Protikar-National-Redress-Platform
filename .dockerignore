@@ -8,3 +8,9 @@ __pycache__/
 .ruff_cache/
 staticfiles/
 media/
+
+# Standalone FastAPI AI microservice (+ ~197MB .joblib models) is deployed to
+# Modal separately and reached over HTTP (AI_SERVICE_URL); keep it out of the
+# Django web image. NOTE: ai_service/Dockerfile builds with context=ai_service/,
+# so this root ignore does not affect that build.
+ai_service/

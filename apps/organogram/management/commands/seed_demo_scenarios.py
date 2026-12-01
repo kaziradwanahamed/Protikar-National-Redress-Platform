@@ -149,7 +149,10 @@ class Command(BaseCommand):
             ("supervisor_dpdc", "Engr. Reazul", "Islam", "exec.mirpur@dpdc.org.bd", "+8801711100005", User.AccountType.OFFICER, "EMP-DPDC-SUP", "SEAT-DPDC-MIRPUR-SUP", RoleLevel.SUPERVISOR, False, False, False),
             ("field_worker_1", "Kamal", "Mia", "fw.mirpur@dpdc.org.bd", "+8801711100006", User.AccountType.OFFICER, "EMP-DPDC-FW1", "SEAT-DPDC-MIRPUR-FW", RoleLevel.FIELD_WORKER, False, False, False),
             ("dc_dhaka_arbitrator", "Mahmudul", "Hossain", "dc.dhaka@mopa.gov.bd", "+8801711100007", User.AccountType.ARBITRATOR, "EMP-DC-DHK", "SEAT-DC-DHAKA-ARB", RoleLevel.APPELLATE, True, True, False),
-            ("command_admin", "Dr. Abdus", "Salam", "command@cabinet.gov.bd", "+8801711100008", User.AccountType.ARBITRATOR, "EMP-CAB-001", "SEAT-CABINET-CMD-01", RoleLevel.APPELLATE, True, True, True),
+            # command_admin is a COMMAND-tier role (NOT a superuser) under strict RBAC.
+            ("command_admin", "Dr. Abdus", "Salam", "command@cabinet.gov.bd", "+8801711100008", User.AccountType.ARBITRATOR, "EMP-CAB-001", "SEAT-CABINET-CMD-01", RoleLevel.APPELLATE, True, True, False),
+            # super_admin is the only is_superuser=True account: full cross-role access.
+            ("super_admin", "System", "Administrator", "superadmin@protikar.gov.bd", "+8801711100009", User.AccountType.SYSTEM, "", "", "", True, True, True),
         ]
 
         users = {}

@@ -1,17 +1,15 @@
-databases:
-  - name: bd-grievance-db
-    databaseName: bd_grievance
-    user: grievance_app
-    plan: free
-    postgresMajorVersion: "16"
-
+# Render Blueprint — Protikar National Redress Platform.
+#
+# Django runs as a Docker Web Service (uses ./Dockerfile -> render_start.sh, which
+# migrates, collects static, and serves Gunicorn on $PORT). PostgreSQL is provided
+# by Neon (set DATABASE_URL in the dashboard), and AI triage is deployed on Modal.
 services:
   - type: web
     name: protikar-national-redress
-    runtime: python
+    runtime: docker
+    dockerfilePath: ./Dockerfile
+    dockerContext: .
     plan: free
-    buildCommand: "./build.sh"
-    startCommand: "gunicorn config.wsgi:application --bind 0.0.0.0:$PORT"
     healthCheckPath: /healthz/
     autoDeploy: true
     envVars:
@@ -23,13 +21,14 @@ services:
         value: "False"
       - key: DEMO_MODE
         value: "True"
+      # Neon PostgreSQL connection string — set in the Render dashboard; never commit it.
+      - key: DATABASE_URL
+        sync: false
+      # AI Cognitive Triage: flip to "True" and set AI_SERVICE_URL to the Modal
+      # endpoint to use the remote JanataVoice service instead of in-process triage.
       - key: USE_REMOTE_AI_SERVICE
         value: "False"
-      - key: PYTHON_VERSION
-        value: "3.12.7"
-      - key: DATABASE_URL
-        fromDatabase:
-          name: bd-grievance-db
-          property: connectionString
+      - key: AI_SERVICE_URL
+        sync: false
       - key: WEB_CONCURRENCY
         value: "2"

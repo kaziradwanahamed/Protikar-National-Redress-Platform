@@ -26,4 +26,11 @@
     {% if triage_run.primary_agency_code %} · Agency: <span class="font-medium">{{ triage_run.primary_agency_code }}</span>{% endif %}
   </p>
   {% endif %}
+  {% if complaint.master_cluster %}
+  <p class="text-xs text-civic">
+    Automatically clustered with Master Incident
+    <span class="font-mono font-medium">{{ complaint.master_cluster.tracking_code }}</span>
+    (within 200 m).
+  </p>
+  {% endif %}
 </div>

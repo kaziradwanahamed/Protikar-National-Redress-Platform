@@ -104,15 +104,29 @@ DATABASES = {
     }
 }
 
-# Render / managed PostgreSQL connection string (takes precedence over POSTGRES_* vars)
+# Managed PostgreSQL connection string (Neon / Render / etc.) — takes precedence
+# over the discrete POSTGRES_* vars above when set.
 DATABASE_URL = env("DATABASE_URL", default="")
 if DATABASE_URL:
-    DATABASES = {"default": env.db_url_config(DATABASE_URL)}
+    DATABASES = {"default": env.db("DATABASE_URL")}
     DATABASES["default"]["ENGINE"] = "django.contrib.gis.db.backends.postgis"
     DATABASES["default"]["CONN_MAX_AGE"] = 60
     DATABASES["default"]["CONN_HEALTH_CHECKS"] = True
+    # Ensure TLS is enforced (Neon requires it); keep any params already parsed
+    # from the URL query string (e.g. channel_binding).
+    _db_options = DATABASES["default"].setdefault("OPTIONS", {})
+    _db_options.setdefault("sslmode", "require")
+    # Neon's pooled endpoint is PgBouncer in transaction mode; psycopg3's
+    # server-side prepared statements don't survive it, so disable auto-prepare.
+    if "-pooler." in DATABASE_URL:
+        _db_options.setdefault("prepare_threshold", None)
 
 AUTH_USER_MODEL = "accounts.User"
+
+# Role-first portal auth entry points.
+LOGIN_URL = "/login/"
+LOGIN_REDIRECT_URL = "/"
+LOGOUT_REDIRECT_URL = "/login/"
 
 AUTH_PASSWORD_VALIDATORS = [
     {"NAME": "django.contrib.auth.password_validation.UserAttributeSimilarityValidator"},

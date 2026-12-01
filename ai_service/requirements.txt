@@ -3,3 +3,11 @@ uvicorn[standard]>=0.32.0
 pydantic>=2.9.0
 httpx>=0.27.2
 python-multipart>=0.0.12
+
+# JanataVoice ML models (validity gate + fast pipeline + label encoders).
+# If the .joblib artifacts were trained on a specific scikit-learn version, pin
+# it here to match — a version skew makes joblib.load fail and the service then
+# degrades to the AGENCY_TAXONOMY keyword classifier.
+scikit-learn>=1.5.0
+joblib>=1.4.0
+numpy>=1.26.0

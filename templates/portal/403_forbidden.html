@@ -1,0 +1,70 @@
+{% extends "portal/base.html" %}
+
+{% block title %}403 · {{ t.brand_title }}{% endblock %}
+
+{% block content %}
+<div class="max-w-xl mx-auto py-12 sm:py-16 text-center space-y-6">
+  <div class="inline-flex items-center justify-center w-16 h-16 rounded-2xl bg-crimson-tint text-crimson" aria-hidden="true">
+    <svg class="w-8 h-8" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5">
+      <rect x="4" y="11" width="16" height="9" rx="2"/>
+      <path d="M8 11V7a4 4 0 018 0v4"/>
+    </svg>
+  </div>
+
+  <div class="space-y-2">
+    <p class="text-xs font-mono uppercase tracking-wide text-crimson">HTTP 403</p>
+    <h1 class="text-2xl font-semibold text-ink">
+      {% if portal_lang == 'bn' %}প্রবেশ নিষিদ্ধ{% else %}Access Forbidden{% endif %}
+    </h1>
+    <p class="text-sm text-ink-secondary">
+      {% if portal_lang == 'bn' %}
+        এই কর্মক্ষেত্রটি আপনার বর্তমান রোলের জন্য অনুমোদিত নয়।
+      {% else %}
+        This workspace is not authorised for your current role.
+      {% endif %}
+    </p>
+  </div>
+
+  <div class="rounded-xl border border-hairline bg-surface p-5 text-left text-sm divide-y divide-hairline">
+    <div class="flex items-center justify-between gap-4 pb-3">
+      <span class="text-ink-muted">{% if portal_lang == 'bn' %}আপনার রোল{% else %}Your current role{% endif %}</span>
+      <span class="font-medium text-ink text-right">{{ current_role_label }}</span>
+    </div>
+    {% if required_role_labels %}
+    <div class="flex items-center justify-between gap-4 py-3">
+      <span class="text-ink-muted">{% if portal_lang == 'bn' %}প্রয়োজনীয় রোল{% else %}Required role{% endif %}</span>
+      <span class="font-medium text-ink text-right">{{ required_role_labels|join:" · " }}</span>
+    </div>
+    {% endif %}
+    {% if is_guest %}
+    <div class="pt-3 text-xs text-ink-muted">
+      {% if portal_lang == 'bn' %}
+        চালিয়ে যেতে অনুগ্রহ করে একটি অনুমোদিত সরকারি অ্যাকাউন্ট দিয়ে সাইন ইন করুন।
+      {% else %}
+        Please sign in with an authorised government account to continue.
+      {% endif %}
+    </div>
+    {% endif %}
+  </div>
+
+  <div class="flex flex-col sm:flex-row items-center justify-center gap-3">
+    <a href="{{ home_url }}" class="inline-flex items-center gap-2 px-4 py-2.5 rounded-lg bg-civic text-white text-sm font-medium hover:bg-civic-hover transition-colors">
+      <svg class="w-4 h-4" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75"><path d="M3 11l9-8 9 8"/><path d="M5 10v10h14V10"/></svg>
+      {% if portal_lang == 'bn' %}আপনার কর্মক্ষেত্রে ফিরে যান{% else %}Back to your workspace{% endif %}
+    </a>
+    <a href="{% url 'portal:analytics' %}" class="inline-flex items-center gap-2 px-4 py-2.5 rounded-lg border border-hairline text-sm font-medium text-ink hover:bg-canvas transition-colors">
+      {% if portal_lang == 'bn' %}স্বচ্ছতা ও বিশ্লেষণ{% else %}Transparency & Analytics{% endif %}
+    </a>
+  </div>
+
+  {% if demo_mode %}
+  <p class="text-xs text-ink-muted">
+    {% if portal_lang == 'bn' %}
+      টেস্টার: উপরের ডেমো রোল বার থেকে ১-ক্লিকে অন্য রোলে পরিবর্তন করুন।
+    {% else %}
+      Tester: switch to another role in 1 click using the Demo Role Bar above.
+    {% endif %}
+  </p>
+  {% endif %}
+</div>
+{% endblock %}

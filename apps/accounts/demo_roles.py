@@ -53,6 +53,12 @@ DEMO_ROLES: list[dict[str, str]] = [
         "subtitle": "National Command & Cabinet",
         "redirect_url": "/command/",
     },
+    {
+        "username": "super_admin",
+        "label": "Super Admin",
+        "subtitle": "Full access (is_superuser)",
+        "redirect_url": "/command/",
+    },
 ]
 
 DEMO_ROLE_REDIRECTS: dict[str, str] = {r["username"]: r["redirect_url"] for r in DEMO_ROLES}

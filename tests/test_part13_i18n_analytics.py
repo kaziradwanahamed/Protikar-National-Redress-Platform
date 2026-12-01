@@ -3,11 +3,14 @@
 from __future__ import annotations
 
 import pytest
+from django.contrib.auth import get_user_model
 from django.test import Client
 from django.urls import reverse
 
 from apps.complaints.models import AuditLog, Complaint, ResolutionReport
 from apps.portal.i18n import get_status_label, get_urgency_label
+
+User = get_user_model()
 
 
 @pytest.mark.django_db
@@ -35,7 +38,8 @@ def test_bilingual_language_switcher_persists_in_session():
     )
     assert resp_en.status_code == 200
     assert client.session["portal_lang"] == "en"
-    assert "National Redress Transparency & SLA Analytics" in resp_en.content.decode("utf-8")
+    # Substring avoids the "&" in the heading, which Django auto-escapes to "&amp;".
+    assert "National Redress Transparency" in resp_en.content.decode("utf-8")
 
 
 @pytest.mark.django_db
@@ -55,7 +59,7 @@ def test_public_analytics_and_sha256_audit_chain_verifier():
     )
     AuditLog.objects.create(
         complaint=c,
-        actor_type="SYSTEM",
+        actor_role="SYSTEM",
         actor_id="test_runner",
         action="TWO_KEY_ACCEPTED",
         payload={"tracking_code": c.tracking_code},
@@ -86,8 +90,30 @@ def test_public_analytics_and_sha256_audit_chain_verifier():
 
 
 @pytest.mark.django_db
-def test_all_national_portal_routes_return_http_200():
+def test_public_national_portal_routes_return_http_200():
     client = Client()
-    for url in ("/", "/udc/", "/officer/", "/officer/field/", "/command/", "/analytics/", "/admin/login/"):
+    # /analytics/ and the admin login stay public; / is now role-first (redirects).
+    for url in ("/analytics/", "/admin/login/"):
         resp = client.get(url)
         assert resp.status_code == 200, f"Expected HTTP 200 for {url}, got {resp.status_code}"
+    assert client.get("/").status_code == 302  # guest -> /login/
+
+
+@pytest.mark.django_db
+def test_rbac_protected_routes_redirect_guests_but_allow_super_admin():
+    protected = ("/", "/udc/", "/officer/", "/officer/field/", "/command/")
+
+    guest = Client()
+    for url in protected:
+        resp = guest.get(url)
+        assert resp.status_code == 302 and resp["Location"].startswith("/login/"), url
+
+    # A superuser resolves to Super Admin and may open every workspace.
+    admin = Client()
+    admin.force_login(
+        User.objects.create_superuser(
+            username="t_super_routes", email="super@cabinet.gov.bd", password="Demo@2026-TEST"
+        )
+    )
+    for url in protected:
+        assert admin.get(url).status_code == 200, f"Super Admin should get 200 for {url}"

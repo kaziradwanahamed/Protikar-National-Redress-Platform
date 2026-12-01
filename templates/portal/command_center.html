@@ -169,8 +169,8 @@
 
   function initCommandFallbackLeaflet() {
     const map = L.map("command-h3-map").setView([23.8103, 90.4125], 7);
-    L.tileLayer("https://{s}.basemaps.cartocdn.com/rastertiles/voyager/{z}/{x}/{y}{r}.png", {
-      subdomains: "abcd", maxZoom: 19, attribution: "&copy; OpenStreetMap contributors &copy; CARTO"
+    L.tileLayer("https://server.arcgisonline.com/ArcGIS/rest/services/World_Street_Map/MapServer/tile/{z}/{y}/{x}", {
+      maxZoom: 19, attribution: "Tiles &copy; Esri"
     }).addTo(map);
 
     liveComplaints.forEach((c) => {

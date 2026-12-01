@@ -1,6 +1,7 @@
 from django.conf import settings
 
 from apps.accounts.demo_roles import DEMO_ROLES
+from apps.accounts.rbac import nav_permissions_for
 from apps.complaints.models import CitizenNotification
 from apps.portal.i18n import STATUS_LABELS, URGENCY_LABELS, get_portal_strings
 
@@ -50,6 +51,23 @@ def portal_i18n(request):
         recent_notifications = []
         unread_notifications_count = 0
 
+    # RBAC: expose per-role navbar permissions so base.html only renders the
+    # workspace tabs the active user is authorised to open. Never let a failure
+    # here break page rendering — fall back to the public-only navbar.
+    try:
+        nav_permissions = nav_permissions_for(user)
+    except Exception:
+        nav_permissions = {
+            "role": "GUEST",
+            "can_access_citizen": True,
+            "can_access_analytics": True,
+            "can_access_srs": True,
+            "can_access_udc": False,
+            "can_access_officer": False,
+            "can_access_field": False,
+            "can_access_command": False,
+        }
+
     return {
         "portal_lang": lang,
         "t": get_portal_strings(lang),
@@ -60,5 +78,7 @@ def portal_i18n(request):
         "active_demo_role": active_demo_role,
         "recent_notifications": recent_notifications,
         "unread_notifications_count": unread_notifications_count,
+        "nav_permissions": nav_permissions,
+        "portal_role": nav_permissions.get("role", "GUEST"),
         "GOOGLE_MAPS_API_KEY": getattr(settings, "GOOGLE_MAPS_API_KEY", ""),
     }

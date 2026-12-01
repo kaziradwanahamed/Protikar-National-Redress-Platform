@@ -59,11 +59,11 @@
         <div class="grid grid-cols-1 md:grid-cols-2 gap-4">
           <div>
             <label class="block text-xs font-medium text-ink-secondary mb-1.5">Description (Bangla)</label>
-            <textarea name="raw_text_bn" x-model="textBn" rows="3" placeholder="মিরপুর ১০ নম্বরে ওয়াসার পাইপ ফেটে গেছে..." class="w-full rounded-lg border border-hairline bg-surface px-3 py-2 text-sm text-ink focus:outline-none focus:border-civic"></textarea>
+            <textarea name="raw_text_bn" x-model="textBn" @input.debounce.600ms="checkDuplicates()" rows="3" placeholder="মিরপুর ১০ নম্বরে ওয়াসার পাইপ ফেটে গেছে..." class="w-full rounded-lg border border-hairline bg-surface px-3 py-2 text-sm text-ink focus:outline-none focus:border-civic"></textarea>
           </div>
           <div>
             <label class="block text-xs font-medium text-ink-secondary mb-1.5">Description (English)</label>
-            <textarea name="raw_text_en" x-model="textEn" rows="3" placeholder="Describe the civic issue, road, utility pole, or office..." class="w-full rounded-lg border border-hairline bg-surface px-3 py-2 text-sm text-ink focus:outline-none focus:border-civic"></textarea>
+            <textarea name="raw_text_en" x-model="textEn" @input.debounce.600ms="checkDuplicates()" rows="3" placeholder="Describe the civic issue, road, utility pole, or office..." class="w-full rounded-lg border border-hairline bg-surface px-3 py-2 text-sm text-ink focus:outline-none focus:border-civic"></textarea>
           </div>
         </div>
 
@@ -126,6 +126,55 @@
           <input type="hidden" name="lon" :value="lon">
         </div>
 
+        <!-- Live 250m duplicate warning with link-or-separate-report choices -->
+        <div x-show="duplicateCase" x-cloak class="rounded-xl border border-amberwarn bg-amberwarn-tint p-4 space-y-3">
+          <div class="flex items-start gap-3">
+            <svg class="w-5 h-5 shrink-0 text-amberwarn" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5"><path d="M10.29 3.86 1.82 18a2 2 0 0 0 1.71 3h16.94a2 2 0 0 0 1.71-3L13.71 3.86a2 2 0 0 0-3.42 0z"/><line x1="12" y1="9" x2="12" y2="13"/><line x1="12" y1="17" x2="12.01" y2="17"/></svg>
+            <div class="min-w-0 space-y-1">
+              <p class="text-sm font-semibold text-ink">{{ t.duplicate_warning_title }}</p>
+              <p class="text-xs text-ink-secondary">
+                <span class="font-mono font-medium text-ink" x-text="duplicateCase && duplicateCase.tracking_code"></span>
+                <span x-show="duplicateCase && duplicateCase.elapsed_label" x-text="' · ' + (duplicateCase && duplicateCase.elapsed_label)"></span>
+                <span x-show="duplicateCase && duplicateCase.distance_label" x-text="' · ' + (duplicateCase && duplicateCase.distance_label)"></span>
+              </p>
+              <p class="text-xs text-ink-secondary truncate" x-text="duplicateCase && duplicateCase.summary"></p>
+              <p class="text-xs text-ink-muted">
+                <span x-text="duplicateCase && duplicateCase.status_label"></span>
+                <span x-show="duplicateCase && duplicateCase.report_label" x-text="' · ' + (duplicateCase && duplicateCase.report_label)"></span>
+              </p>
+              <p class="text-xs text-ink-muted pt-1">{{ t.duplicate_warning_hint }}</p>
+            </div>
+          </div>
+          <div class="flex flex-wrap items-center gap-2">
+            <button type="button" @click="supportExistingCase()" :disabled="supporting" class="px-3.5 py-2 rounded-lg bg-civic text-white text-xs font-medium hover:bg-civic-hover transition-colors disabled:opacity-60">
+              <span x-text="supporting ? '{{ t.linking_case }}' : '{{ t.same_issue_cta }}'"></span>
+            </button>
+            <button type="submit" @click="duplicateCase = null" class="px-3.5 py-2 rounded-lg border border-amberwarn bg-surface text-ink text-xs font-medium hover:bg-canvas transition-colors">
+              {{ t.submit_anyway_cta }}
+            </button>
+            <button type="button" @click="duplicateCase = null" class="px-2.5 py-2 text-xs text-ink-muted hover:text-ink">
+              {{ t.dismiss }}
+            </button>
+          </div>
+          <p x-show="supportError" x-text="supportError" class="text-xs text-crimson"></p>
+        </div>
+
+        <!-- Existing-case linking receipt -->
+        <div x-show="supportReceipt" x-cloak class="rounded-xl border border-civic/30 bg-civic-tint/60 p-4 space-y-2">
+          <div class="flex flex-wrap items-center justify-between gap-2">
+            <p class="text-sm font-semibold text-civic" x-text="supportReceipt && supportReceipt.message"></p>
+            <span class="font-mono text-xs font-medium text-ink" x-text="supportReceipt && supportReceipt.tracking_code"></span>
+          </div>
+          <p class="text-xs text-ink-secondary">
+            <span x-text="supportReceipt && supportReceipt.report_label"></span>
+            <span x-text="' · ' + (supportReceipt && supportReceipt.status_label)"></span>
+            <span x-show="supportReceipt && supportReceipt.priority_boosted_to" x-text="' · ' + (supportReceipt && supportReceipt.priority_boosted_to)"></span>
+          </p>
+          <button type="button" @click="supportReceipt && loadTimeline(supportReceipt.tracking_code)" class="text-xs font-medium text-civic hover:underline">
+            {{ t.track_case }}
+          </button>
+        </div>
+
         <div class="flex items-center justify-end gap-3 pt-2">
           <button type="submit" class="px-5 py-2.5 rounded-lg bg-civic text-white text-sm font-medium hover:bg-civic-hover transition-colors">
             {{ t.submit_grievance }}
@@ -152,29 +201,46 @@
       </div>
 
       <div class="bg-surface border border-hairline rounded-xl p-6 space-y-3">
-        <h3 class="text-sm font-semibold text-ink">Recent public cases</h3>
-        <div class="divide-y divide-hairline">
-          {% for c in recent_complaints %}
-          <div class="py-2.5 flex items-center justify-between gap-3">
-            <div class="min-w-0">
-              <button type="button"
-                @click="trackCodeInput = '{{ c.tracking_code }}'; activeVerifyCode = '{{ c.tracking_code }}'"
-                hx-get="{% url 'portal:htmx-track' %}?tracking_code={{ c.tracking_code }}"
-                hx-target="#timeline-result"
-                hx-swap="innerHTML"
-                class="font-mono text-xs font-medium text-civic hover:underline">
-                {{ c.tracking_code }}
-              </button>
-              <p class="text-xs text-ink-secondary truncate">{{ c.raw_text_en|default:c.raw_text_bn }}</p>
-            </div>
-            <span class="shrink-0 inline-flex items-center gap-1.5 text-xs font-mono text-ink-secondary tabular-nums">
-              <span class="w-1.5 h-1.5 rounded-full {% if c.urgency_tier == 'P1' %}bg-crimson{% elif c.urgency_tier == 'P2' %}bg-amberwarn{% else %}bg-civic{% endif %}"></span>
-              {{ c.urgency_tier|urgency_label:portal_lang }}
+        <div class="flex items-start justify-between gap-3">
+          <div class="min-w-0 space-y-1">
+            <h3 class="text-sm font-semibold text-ink">{{ t.nearby_cases_heading }}</h3>
+            <span class="inline-flex items-center gap-1.5 rounded-full bg-civic-tint px-2.5 py-0.5 text-[11px] font-medium text-civic">
+              <svg class="w-3 h-3" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5"><path d="M21 10c0 7-9 12-9 12S3 17 3 10a9 9 0 0 1 18 0z"/><circle cx="12" cy="10" r="3"/></svg>
+              <span x-text="nearbyAreaHeader"></span>
             </span>
           </div>
-          {% empty %}
-          <p class="text-xs text-ink-muted">No complaints recorded yet. Run <span class="font-mono">python manage.py seed_demo_data</span> or submit a case above.</p>
-          {% endfor %}
+          <label class="shrink-0 flex items-center gap-1.5 text-[11px] text-ink-muted">
+            <span class="hidden sm:inline">{{ t.nearby_radius_label }}</span>
+            <select x-model="nearbyRadius" @change="refreshNearbyCases()" class="rounded-lg border border-hairline bg-surface px-2 py-1.5 text-xs text-ink focus:outline-none focus:border-civic">
+              <option value="500">{{ t.radius_500m }}</option>
+              <option value="1000">{{ t.radius_1km }}</option>
+              <option value="3000">{{ t.radius_3km }}</option>
+              <option value="all">{{ t.radius_all }}</option>
+            </select>
+          </label>
+        </div>
+        <div class="divide-y divide-hairline">
+          <template x-for="c in nearbyCases" :key="c.complaint_id">
+            <div class="py-2.5 flex items-start justify-between gap-3">
+              <div class="min-w-0 space-y-0.5">
+                <div class="flex flex-wrap items-center gap-x-2 gap-y-0.5">
+                  <button type="button" @click="loadTimeline(c.tracking_code)" class="font-mono text-xs font-medium text-civic hover:underline" x-text="c.tracking_code"></button>
+                  <span class="text-[11px] font-mono text-ink-muted tabular-nums" x-text="c.distance_label"></span>
+                </div>
+                <p class="text-xs text-ink-secondary truncate" x-text="c.summary"></p>
+                <p class="text-[11px] text-ink-muted">
+                  <span x-text="c.elapsed_label"></span>
+                  <span x-text="' · ' + c.report_label"></span>
+                </p>
+              </div>
+              <span class="shrink-0 inline-flex items-center gap-1.5 px-2 py-0.5 rounded-md border border-hairline bg-canvas text-[11px] font-medium text-ink-secondary">
+                <span class="w-1.5 h-1.5 rounded-full" :class="c.urgency_tier === 'P1' ? 'bg-crimson' : (c.urgency_tier === 'P2' ? 'bg-amberwarn' : 'bg-civic')"></span>
+                <span x-text="c.status_label"></span>
+              </span>
+            </div>
+          </template>
+          <p x-show="nearbyLoading" class="py-2.5 text-xs text-ink-muted">{{ t.nearby_updating }}</p>
+          <p x-show="!nearbyLoading && nearbyCases.length === 0" class="py-2.5 text-xs text-ink-muted">{{ t.nearby_no_cases }}</p>
         </div>
       </div>
     </aside>
@@ -305,6 +371,17 @@
       locating: false,
       locationBadge: "Mirpur-10, Dhaka, Bangladesh",
       mapEngineLabel: GMAPS_KEY ? "Google Maps Live GPS" : "CartoDB Fallback Map + Live GPS",
+      portalLang: "{{ portal_lang|escapejs }}",
+      nearbyRadius: "1000",
+      nearbyCases: {{ nearby_cases_json|default:"[]"|safe }},
+      nearbyAreaHeader: "{{ nearby_area_header|escapejs }}",
+      nearbyLoading: false,
+      nearbyRefreshTimer: null,
+      duplicateCase: null,
+      duplicateTimer: null,
+      supporting: false,
+      supportReceipt: null,
+      supportError: "",
       trackCodeInput: "",
       activeVerifyCode: "BD-2026-DHK-9000301",
       twoKeyOpen: false,
@@ -417,9 +494,95 @@
           this.lmap.setView([Number(lat), Number(lon)], zoom || 14);
           this.lmarker.setLatLng([Number(lat), Number(lon)]);
         }
+        this.scheduleNearbyRefresh();
+        this.scheduleDuplicateCheck();
       },
       jumpLocation(lat, lon, label) {
         this.setPin(lat, lon, label, 14);
+      },
+      scheduleNearbyRefresh() {
+        if (this.nearbyRefreshTimer) clearTimeout(this.nearbyRefreshTimer);
+        this.nearbyRefreshTimer = setTimeout(() => this.refreshNearbyCases(), 300);
+      },
+      async refreshNearbyCases() {
+        this.nearbyLoading = true;
+        try {
+          const params = new URLSearchParams({
+            lat: this.lat,
+            lng: this.lon,
+            radius: this.nearbyRadius,
+            label: this.locationBadge,
+            lang: this.portalLang,
+          });
+          const res = await fetch("{% url 'portal:nearby-cases' %}?" + params.toString());
+          const data = await res.json();
+          this.nearbyCases = data.cases || [];
+          this.nearbyAreaHeader = data.area_header || "";
+        } catch (_err) {
+          this.nearbyCases = [];
+        } finally {
+          this.nearbyLoading = false;
+        }
+      },
+      scheduleDuplicateCheck() {
+        if (this.duplicateTimer) clearTimeout(this.duplicateTimer);
+        this.duplicateTimer = setTimeout(() => this.checkDuplicates(), 400);
+      },
+      async checkDuplicates() {
+        if (!this.lat || !this.lon) return;
+        const query = (this.textEn + " " + this.textBn).trim();
+        const params = new URLSearchParams({
+          lat: this.lat,
+          lng: this.lon,
+          q: query,
+          lang: this.portalLang,
+        });
+        try {
+          const res = await fetch("{% url 'portal:check-duplicate' %}?" + params.toString());
+          const data = await res.json();
+          this.duplicateCase = data.found ? data.case : null;
+          this.supportError = "";
+        } catch (_err) {
+          this.duplicateCase = null;
+        }
+      },
+      async supportExistingCase() {
+        if (!this.duplicateCase || this.supporting) return;
+        this.supporting = true;
+        this.supportError = "";
+        try {
+          const fd = new FormData();
+          fd.append("complaint_id", this.duplicateCase.complaint_id);
+          const csrf = (document.cookie.match(/(^| )csrftoken=([^;]+)/) || [])[2] || "";
+          const res = await fetch("{% url 'portal:support-existing-case' %}", {
+            method: "POST",
+            body: fd,
+            headers: { "X-CSRFToken": csrf },
+          });
+          const data = await res.json();
+          if (data.ok) {
+            this.supportReceipt = data;
+            this.duplicateCase = null;
+            this.refreshNearbyCases();
+          } else {
+            this.supportError = data.message || "{{ t.support_failed }}";
+          }
+        } catch (_err) {
+          this.supportError = "{{ t.support_failed }}";
+        } finally {
+          this.supporting = false;
+        }
+      },
+      async loadTimeline(trackingCode) {
+        if (!trackingCode) return;
+        this.trackCodeInput = trackingCode;
+        this.activeVerifyCode = trackingCode;
+        try {
+          const res = await fetch("{% url 'portal:htmx-track' %}?tracking_code=" + encodeURIComponent(trackingCode));
+          document.getElementById("timeline-result").innerHTML = await res.text();
+        } catch (_err) {
+          document.getElementById("timeline-result").innerHTML = "";
+        }
       },
       useLiveLocation() {
         if (!navigator.geolocation) {
@@ -437,6 +600,8 @@
             if (!this.gmap) {
               this.locationBadge = `Live GPS locked (${pos.coords.latitude.toFixed(5)}, ${pos.coords.longitude.toFixed(5)})`;
             }
+            this.scheduleNearbyRefresh();
+            this.scheduleDuplicateCheck();
           },
           () => {
             this.locating = false;
@@ -469,10 +634,9 @@
         container.innerHTML = "";
         this.mapEngineLabel = "CartoDB Fallback Map + Live GPS";
         this.lmap = L.map("citizen-pin-map").setView([Number(this.lat), Number(this.lon)], 13);
-        L.tileLayer("https://{s}.basemaps.cartocdn.com/rastertiles/voyager/{z}/{x}/{y}{r}.png", {
-          subdomains: "abcd",
+        L.tileLayer("https://server.arcgisonline.com/ArcGIS/rest/services/World_Street_Map/MapServer/tile/{z}/{y}/{x}", {
           maxZoom: 19,
-          attribution: "&copy; OpenStreetMap contributors &copy; CARTO"
+          attribution: "Tiles &copy; Esri"
         }).addTo(this.lmap);
         this.lmarker = L.marker([Number(this.lat), Number(this.lon)], { draggable: true }).addTo(this.lmap);
         this.lmap.on("click", (e) => this.setPin(e.latlng.lat, e.latlng.lng, `Pinned (${e.latlng.lat.toFixed(4)}, ${e.latlng.lng.toFixed(4)})`));
@@ -523,6 +687,7 @@
         if (!GMAPS_KEY) {
           this.initFallbackLeaflet();
         }
+        this.refreshNearbyCases();
       }
     };
   }

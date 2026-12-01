@@ -1,6 +1,7 @@
 from django.urls import path
 
 from apps.portal.views import (
+    check_duplicate_api,
     command_center,
     export_ddcc_csv,
     export_ddcc_print_report,
@@ -17,12 +18,16 @@ from apps.portal.views import (
     htmx_track_complaint,
     htmx_two_key_verdict,
     htmx_verify_audit_chain,
+    login_view,
+    logout_view,
+    nearby_cases_api,
     officer_workspace,
     portal_home,
     public_analytics,
     pwa_manifest,
     pwa_service_worker,
     set_portal_language,
+    support_existing_case,
     udc_desk,
 )
 
@@ -30,9 +35,14 @@ app_name = "portal"
 
 urlpatterns = [
     path("", portal_home, name="home"),
+    path("login/", login_view, name="login"),
+    path("logout/", logout_view, name="logout"),
     path("manifest.json", pwa_manifest, name="pwa-manifest"),
     path("sw.js", pwa_service_worker, name="pwa-sw"),
     path("i18n/set-language/", set_portal_language, name="set-language"),
+    path("api/nearby-cases/", nearby_cases_api, name="nearby-cases"),
+    path("api/check-duplicate/", check_duplicate_api, name="check-duplicate"),
+    path("api/support-existing-case/", support_existing_case, name="support-existing-case"),
     path("htmx/auth/otp-request/", htmx_citizen_otp_request, name="htmx-otp-request"),
     path("htmx/auth/otp-verify/", htmx_citizen_otp_verify, name="htmx-otp-verify"),
     path("htmx/notifications/mark-read/", htmx_mark_notifications_read, name="htmx-notif-mark-read"),

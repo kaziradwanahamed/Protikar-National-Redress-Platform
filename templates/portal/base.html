@@ -113,12 +113,12 @@
       </div>
 
       <nav class="hidden lg:flex items-center gap-1 text-sm">
-        <a href="{% url 'portal:home' %}" class="px-2.5 py-2 rounded-lg transition-colors {% if active_nav == 'citizen' %}bg-civic-tint text-civic font-medium{% else %}text-ink-secondary hover:bg-canvas{% endif %}">{{ t.nav_citizen }}</a>
-        <a href="{% url 'portal:udc-desk' %}" class="px-2.5 py-2 rounded-lg transition-colors {% if active_nav == 'udc' %}bg-civic-tint text-civic font-medium{% else %}text-ink-secondary hover:bg-canvas{% endif %}">{{ t.nav_udc }}</a>
-        <a href="{% url 'portal:officer-workspace' %}" class="px-2.5 py-2 rounded-lg transition-colors {% if active_nav == 'officer' %}bg-civic-tint text-civic font-medium{% else %}text-ink-secondary hover:bg-canvas{% endif %}">{{ t.nav_officer }}</a>
-        <a href="{% url 'portal:field-worker' %}" class="px-2.5 py-2 rounded-lg transition-colors {% if active_nav == 'field' %}bg-civic-tint text-civic font-medium{% else %}text-ink-secondary hover:bg-canvas{% endif %}">{{ t.nav_field }}</a>
-        <a href="{% url 'portal:command-center' %}" class="px-2.5 py-2 rounded-lg transition-colors {% if active_nav == 'command' %}bg-civic-tint text-civic font-medium{% else %}text-ink-secondary hover:bg-canvas{% endif %}">{{ t.nav_command }}</a>
-        <a href="{% url 'portal:analytics' %}" class="px-2.5 py-2 rounded-lg transition-colors {% if active_nav == 'analytics' %}bg-civic-tint text-civic font-medium{% else %}text-ink-secondary hover:bg-canvas{% endif %}">{{ t.nav_analytics }}</a>
+        {% if nav_permissions.can_access_citizen %}<a href="{% url 'portal:home' %}" class="px-2.5 py-2 rounded-lg transition-colors {% if active_nav == 'citizen' %}bg-civic-tint text-civic font-medium{% else %}text-ink-secondary hover:bg-canvas{% endif %}">{{ t.nav_citizen }}</a>{% endif %}
+        {% if nav_permissions.can_access_udc %}<a href="{% url 'portal:udc-desk' %}" class="px-2.5 py-2 rounded-lg transition-colors {% if active_nav == 'udc' %}bg-civic-tint text-civic font-medium{% else %}text-ink-secondary hover:bg-canvas{% endif %}">{{ t.nav_udc }}</a>{% endif %}
+        {% if nav_permissions.can_access_officer %}<a href="{% url 'portal:officer-workspace' %}" class="px-2.5 py-2 rounded-lg transition-colors {% if active_nav == 'officer' %}bg-civic-tint text-civic font-medium{% else %}text-ink-secondary hover:bg-canvas{% endif %}">{{ t.nav_officer }}</a>{% endif %}
+        {% if nav_permissions.can_access_field %}<a href="{% url 'portal:field-worker' %}" class="px-2.5 py-2 rounded-lg transition-colors {% if active_nav == 'field' %}bg-civic-tint text-civic font-medium{% else %}text-ink-secondary hover:bg-canvas{% endif %}">{{ t.nav_field }}</a>{% endif %}
+        {% if nav_permissions.can_access_command %}<a href="{% url 'portal:command-center' %}" class="px-2.5 py-2 rounded-lg transition-colors {% if active_nav == 'command' %}bg-civic-tint text-civic font-medium{% else %}text-ink-secondary hover:bg-canvas{% endif %}">{{ t.nav_command }}</a>{% endif %}
+        {% if nav_permissions.can_access_analytics %}<a href="{% url 'portal:analytics' %}" class="px-2.5 py-2 rounded-lg transition-colors {% if active_nav == 'analytics' %}bg-civic-tint text-civic font-medium{% else %}text-ink-secondary hover:bg-canvas{% endif %}">{{ t.nav_analytics }}</a>{% endif %}
       </nav>
 
       <div class="flex items-center gap-2.5 shrink-0">
@@ -164,17 +164,34 @@
           </button>
         </form>
         <a href="/api/docs/" class="hidden sm:inline-block text-xs text-ink-muted hover:text-ink transition-colors">API</a>
+
+        {% if request.user.is_authenticated %}
+        <span class="hidden md:inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg bg-canvas border border-hairline text-[11px] text-ink-secondary" title="{{ request.user.username }}">
+          <span class="w-1.5 h-1.5 rounded-full bg-civic"></span>
+          {% if portal_lang == 'bn' %}{{ nav_permissions.role_label_bn }}{% else %}{{ nav_permissions.role_label_en }}{% endif %}
+        </span>
+        <form method="post" action="{% url 'portal:logout' %}">
+          {% csrf_token %}
+          <button type="submit" id="logout-btn" class="px-3 py-1.5 text-xs font-medium rounded-lg border border-crimson/40 bg-crimson-tint/60 text-crimson hover:bg-crimson hover:text-white transition-colors">
+            {% if portal_lang == 'bn' %}লগ আউট{% else %}Logout{% endif %}
+          </button>
+        </form>
+        {% else %}
+        <a href="{% url 'portal:login' %}" id="login-link" class="px-3 py-1.5 text-xs font-medium rounded-lg border border-civic/40 bg-civic-tint/60 text-civic hover:bg-civic hover:text-white transition-colors">
+          {% if portal_lang == 'bn' %}সাইন ইন{% else %}Sign in{% endif %}
+        </a>
+        {% endif %}
       </div>
     </div>
 
     <!-- Compact Mobile Nav -->
     <div class="lg:hidden border-t border-hairline px-4 py-1.5 flex items-center gap-1.5 overflow-x-auto text-xs">
-      <a href="{% url 'portal:home' %}" class="px-2.5 py-1 rounded-md whitespace-nowrap {% if active_nav == 'citizen' %}bg-civic-tint text-civic font-medium{% else %}text-ink-secondary{% endif %}">{{ t.nav_citizen }}</a>
-      <a href="{% url 'portal:udc-desk' %}" class="px-2.5 py-1 rounded-md whitespace-nowrap {% if active_nav == 'udc' %}bg-civic-tint text-civic font-medium{% else %}text-ink-secondary{% endif %}">{{ t.nav_udc }}</a>
-      <a href="{% url 'portal:officer-workspace' %}" class="px-2.5 py-1 rounded-md whitespace-nowrap {% if active_nav == 'officer' %}bg-civic-tint text-civic font-medium{% else %}text-ink-secondary{% endif %}">{{ t.nav_officer }}</a>
-      <a href="{% url 'portal:field-worker' %}" class="px-2.5 py-1 rounded-md whitespace-nowrap {% if active_nav == 'field' %}bg-civic-tint text-civic font-medium{% else %}text-ink-secondary{% endif %}">{{ t.nav_field }}</a>
-      <a href="{% url 'portal:command-center' %}" class="px-2.5 py-1 rounded-md whitespace-nowrap {% if active_nav == 'command' %}bg-civic-tint text-civic font-medium{% else %}text-ink-secondary{% endif %}">{{ t.nav_command }}</a>
-      <a href="{% url 'portal:analytics' %}" class="px-2.5 py-1 rounded-md whitespace-nowrap {% if active_nav == 'analytics' %}bg-civic-tint text-civic font-medium{% else %}text-ink-secondary{% endif %}">{{ t.nav_analytics }}</a>
+      {% if nav_permissions.can_access_citizen %}<a href="{% url 'portal:home' %}" class="px-2.5 py-1 rounded-md whitespace-nowrap {% if active_nav == 'citizen' %}bg-civic-tint text-civic font-medium{% else %}text-ink-secondary{% endif %}">{{ t.nav_citizen }}</a>{% endif %}
+      {% if nav_permissions.can_access_udc %}<a href="{% url 'portal:udc-desk' %}" class="px-2.5 py-1 rounded-md whitespace-nowrap {% if active_nav == 'udc' %}bg-civic-tint text-civic font-medium{% else %}text-ink-secondary{% endif %}">{{ t.nav_udc }}</a>{% endif %}
+      {% if nav_permissions.can_access_officer %}<a href="{% url 'portal:officer-workspace' %}" class="px-2.5 py-1 rounded-md whitespace-nowrap {% if active_nav == 'officer' %}bg-civic-tint text-civic font-medium{% else %}text-ink-secondary{% endif %}">{{ t.nav_officer }}</a>{% endif %}
+      {% if nav_permissions.can_access_field %}<a href="{% url 'portal:field-worker' %}" class="px-2.5 py-1 rounded-md whitespace-nowrap {% if active_nav == 'field' %}bg-civic-tint text-civic font-medium{% else %}text-ink-secondary{% endif %}">{{ t.nav_field }}</a>{% endif %}
+      {% if nav_permissions.can_access_command %}<a href="{% url 'portal:command-center' %}" class="px-2.5 py-1 rounded-md whitespace-nowrap {% if active_nav == 'command' %}bg-civic-tint text-civic font-medium{% else %}text-ink-secondary{% endif %}">{{ t.nav_command }}</a>{% endif %}
+      {% if nav_permissions.can_access_analytics %}<a href="{% url 'portal:analytics' %}" class="px-2.5 py-1 rounded-md whitespace-nowrap {% if active_nav == 'analytics' %}bg-civic-tint text-civic font-medium{% else %}text-ink-secondary{% endif %}">{{ t.nav_analytics }}</a>{% endif %}
     </div>
   </header>
 

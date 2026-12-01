@@ -1,22 +1,36 @@
 import csv
 import hashlib
 import json
+import re
+import secrets
 from datetime import timedelta
 from pathlib import Path
 
 from django.conf import settings
+from django.contrib.auth import authenticate
+from django.contrib.auth import login as auth_login
+from django.contrib.auth import logout as auth_logout
+from django.contrib.gis.db.models.functions import Distance
 from django.contrib.gis.geos import MultiPolygon, Point, Polygon
+from django.contrib.gis.measure import D
 from django.core.files.storage import default_storage
-from django.http import HttpResponse
+from django.db import IntegrityError, transaction
+from django.db.models import Count, Q
+from django.http import HttpResponse, JsonResponse
 from django.shortcuts import get_object_or_404, redirect, render
 from django.utils import timezone
+from django.utils.http import url_has_allowed_host_and_scheme
 from django.views.decorators.http import require_GET, require_POST
+
+from apps.accounts.demo_roles import DEMO_PASSWORD, DEMO_ROLES
+from apps.accounts.models import CitizenProfile, User
 
 from apps.ai_triage.models import (
     MasterIncidentSubscription,
     SubTicketDependency,
     TriageRun,
 )
+from apps.ai_triage.services.deduplicator import SpatialDeduplicationService
 from apps.ai_triage.services.pipeline import AITriageOrchestrator
 from apps.complaints.models import (
     AuditLog,
@@ -31,6 +45,23 @@ from apps.esb.models import AgencyEndpoint, ESBDeliveryLog
 from apps.disaster.services.circuit_breaker import DisasterCircuitBreakerService
 from apps.disaster.services.h3_surge_pipeline import H3SurgeIngestionService
 from apps.organogram.models import DoptorSeat, RoleLevel
+from apps.accounts.rbac import (
+    PortalRole,
+    citizen_owns_complaint,
+    field_worker_can_handle,
+    get_controlled_seat_ids,
+    get_portal_role,
+    officer_can_act_on_complaint,
+    portal_session_uct_hash,
+    primary_workspace_url,
+    registration_user_fields,
+)
+from apps.portal.decorators import (
+    forbidden_response,
+    require_portal_login,
+    require_portal_roles,
+)
+from apps.portal.i18n import get_status_label, get_urgency_label
 from apps.workflow.models import (
     ArbitrationCase,
     CapitalMilestone,
@@ -53,6 +84,431 @@ def _save_uploaded_media(file_obj, subdir: str) -> str:
     return default_storage.url(saved_path)
 
 
+NEARBY_DEFAULT_RADIUS_M = 1000.0
+NEARBY_CASE_LIMIT = 12
+DUPLICATE_RADIUS_M = 250.0
+CLUSTER_AUTO_LINK_RADIUS_M = 200.0
+
+_ACTIVE_DUPLICATE_STATUSES = (
+    Complaint.ComplaintStatus.SUBMITTED,
+    Complaint.ComplaintStatus.ROUTED,
+    Complaint.ComplaintStatus.TRANSFERRED,
+    Complaint.ComplaintStatus.ARBITRATION_LOCKED,
+    Complaint.ComplaintStatus.IN_PROGRESS,
+    Complaint.ComplaintStatus.ON_HOLD_PROCUREMENT,
+    Complaint.ComplaintStatus.DISASTER_SLA_SUSPENDED,
+    Complaint.ComplaintStatus.PENDING_CITIZEN_VERIFY,
+    Complaint.ComplaintStatus.CONTESTED_BY_OFFICER,
+    Complaint.ComplaintStatus.RESOLVED_PENDING,
+    Complaint.ComplaintStatus.REOPENED_REJECTED,
+    Complaint.ComplaintStatus.TRIAGED,
+    Complaint.ComplaintStatus.ASSIGNED,
+    Complaint.ComplaintStatus.ON_HOLD,
+    Complaint.ComplaintStatus.ARBITRATION,
+    Complaint.ComplaintStatus.DISASTER_FROZEN,
+)
+
+_CATEGORY_KEYWORDS: dict[str, tuple[str, ...]] = {
+    "POWER": (
+        "power", "electric", "electricity", "dpdc", "desco", "transformer", "pole",
+        "wire", "outage", "বিদ্যুৎ", "ট্রান্সফরমার", "খুঁটি", "তার",
+    ),
+    "WATER": ("water", "wasa", "pipe", "sewer", "পানি", "পাইপ", "ওয়াসা", "নর্দমা"),
+    "ROAD": (
+        "road", "street", "drainage", "light", "streetlight", "pothole", "footpath",
+        "রাস্তা", "সড়ক", "বাতি", "ড্রেন", "রোড",
+    ),
+    "DISASTER": (
+        "flood", "cyclone", "emergency", "rescue", "embankment",
+        "বন্যা", "দুর্যোগ", "উদ্ধার", "বাঁধ",
+    ),
+    "LAND": ("land", "mutation", "khatian", "জমি", "খতিয়ান", "মিউটেশন"),
+    "HEALTH": ("hospital", "health", "medicine", "ambulance", "হাসপাতাল", "স্বাস্থ্য", "ওষুধ"),
+    "WASTE": ("waste", "garbage", "trash", "বর্জ্য", "ময়লা"),
+}
+
+_STOPWORDS = frozenset(
+    {
+        "the", "and", "for", "with", "near", "from", "this", "that", "there", "have",
+        "has", "been", "was", "were", "are", "its", "into", "over", "under", "after",
+        "before", "citizen", "grievance", "issue", "problem", "please", "very", "also",
+    }
+)
+
+
+def _portal_lang(request) -> str:
+    lang = request.session.get("portal_lang") or request.GET.get("lang") or "en"
+    return lang if lang in ("en", "bn") else "en"
+
+
+# Single-sourced from apps.accounts.rbac so complaint ownership checks and the
+# portal intake hash can never drift apart.
+_portal_uct_hash = portal_session_uct_hash
+
+
+def _localize_number(value, lang: str) -> str:
+    text = str(value)
+    if lang == "bn":
+        return text.translate(str.maketrans("0123456789", "০১২৩৪৫৬৭৮৯"))
+    return text
+
+
+def _elapsed_label(created_at, lang: str) -> str:
+    if not created_at:
+        return ""
+    total_minutes = max(int((timezone.now() - created_at).total_seconds() // 60), 0)
+    if total_minutes < 1:
+        return "এইমাত্র" if lang == "bn" else "just now"
+    days, remainder = divmod(total_minutes, 1440)
+    hours, minutes = divmod(remainder, 60)
+    parts: list[str] = []
+    if days:
+        parts.append(
+            f"{_localize_number(days, lang)} দিন" if lang == "bn"
+            else f"{days} day{'s' if days != 1 else ''}"
+        )
+    if hours:
+        parts.append(
+            f"{_localize_number(hours, lang)} ঘণ্টা" if lang == "bn"
+            else f"{hours} hour{'s' if hours != 1 else ''}"
+        )
+    if minutes:
+        parts.append(
+            f"{_localize_number(minutes, lang)} মিনিট" if lang == "bn"
+            else f"{minutes} minute{'s' if minutes != 1 else ''}"
+        )
+    if not parts:
+        parts.append("১ মিনিট" if lang == "bn" else "1 minute")
+    joined = ", ".join(parts)
+    return f"{joined} আগে" if lang == "bn" else f"{joined} ago"
+
+
+def _distance_label(distance_m, lang: str) -> str:
+    if distance_m is None:
+        return ""
+    if distance_m < 1000:
+        value = _localize_number(int(round(distance_m)), lang)
+        return f"{value} মিটার দূরে" if lang == "bn" else f"{value} m away"
+    value = _localize_number(f"{distance_m / 1000:.1f}", lang)
+    return f"{value} কিমি দূরে" if lang == "bn" else f"{value} km away"
+
+
+def _report_label(count: int, lang: str) -> str:
+    if lang == "bn":
+        return f"{_localize_number(count, lang)} জন নাগরিক জানিয়েছেন"
+    return f"{count} citizen{'s' if count != 1 else ''} reported"
+
+
+def _radius_label(radius_m, lang: str) -> str:
+    if radius_m is None:
+        return "সমগ্র বাংলাদেশ" if lang == "bn" else "All Areas"
+    if radius_m < 1000:
+        value = _localize_number(int(round(radius_m)), lang)
+        return f"{value} মিটার" if lang == "bn" else f"{int(round(radius_m))} m"
+    value = _localize_number(f"{radius_m / 1000:g}", lang)
+    return f"{value} কিমি" if lang == "bn" else f"{radius_m / 1000:g} km"
+
+
+def _parse_point(lat_value, lon_value) -> Point | None:
+    try:
+        lat = float(lat_value)
+        lon = float(lon_value)
+    except (TypeError, ValueError):
+        return None
+    if not (-90.0 <= lat <= 90.0 and -180.0 <= lon <= 180.0):
+        return None
+    return Point(lon, lat, srid=4326)
+
+
+def _parse_radius(raw_value) -> float | None:
+    if raw_value is None or str(raw_value).strip() == "":
+        return NEARBY_DEFAULT_RADIUS_M
+    if str(raw_value).strip().lower() in ("all", "any", "*"):
+        return None
+    try:
+        radius = float(raw_value)
+    except (TypeError, ValueError):
+        return NEARBY_DEFAULT_RADIUS_M
+    return min(max(radius, 100.0), 50_000.0)
+
+
+def _report_count_for(complaint: Complaint) -> int:
+    subscribers = int(getattr(complaint, "subscriber_count", 0) or 0)
+    duplicates = int(getattr(complaint, "duplicate_count", 0) or 0)
+    return max(subscribers, duplicates + 1, 1)
+
+
+def _annotated_distance_m(complaint: Complaint):
+    distance = getattr(complaint, "distance", None)
+    return distance.m if distance is not None else None
+
+
+def _serialize_public_case(complaint: Complaint, lang: str, distance_m) -> dict:
+    summary = " ".join((complaint.raw_text_en or complaint.raw_text_bn or "Citizen grievance").split())
+    if len(summary) > 120:
+        summary = f"{summary[:117].rstrip()}..."
+    report_count = _report_count_for(complaint)
+    return {
+        "complaint_id": str(complaint.complaint_id),
+        "tracking_code": complaint.tracking_code,
+        "summary": summary,
+        "status": complaint.status,
+        "status_label": get_status_label(complaint.status, lang),
+        "urgency_tier": complaint.urgency_tier,
+        "urgency_label": get_urgency_label(complaint.urgency_tier, lang),
+        "distance_m": round(distance_m, 1) if distance_m is not None else None,
+        "distance_label": _distance_label(distance_m, lang),
+        "elapsed_label": _elapsed_label(complaint.created_at, lang),
+        "report_count": report_count,
+        "report_label": _report_label(report_count, lang),
+    }
+
+
+def _nearby_cases_payload(*, lat_value, lon_value, radius_value, label: str, lang: str) -> dict:
+    point = _parse_point(lat_value, lon_value)
+    radius_m = _parse_radius(radius_value)
+    queryset = Complaint.objects.filter(
+        geo_point__isnull=False,
+        master_cluster__isnull=True,
+    ).exclude(status=Complaint.ComplaintStatus.MERGED_DUPLICATE)
+
+    if point is not None and radius_m is not None:
+        queryset = queryset.filter(
+            geo_point__dwithin=(point, D(m=radius_m))
+        ).annotate(distance=Distance("geo_point", point))
+
+    queryset = queryset.annotate(
+        subscriber_count=Count("cluster_subscriptions", distinct=True),
+        duplicate_count=Count("clustered_duplicates", distinct=True),
+    )
+
+    if point is not None and radius_m is not None:
+        queryset = queryset.order_by("distance", "-created_at")
+    else:
+        queryset = queryset.order_by("-created_at")
+
+    complaints = list(queryset[:NEARBY_CASE_LIMIT])
+    clean_label = " ".join((label or "").split())[:80]
+    if radius_m is None:
+        area_header = (
+            "সমগ্র বাংলাদেশের সাম্প্রতিক পাবলিক অভিযোগ"
+            if lang == "bn"
+            else "Showing recent public cases across all areas of Bangladesh"
+        )
+    else:
+        radius_label = _radius_label(radius_m, lang)
+        place = clean_label or ("নির্বাচিত এলাকা" if lang == "bn" else "the selected location")
+        area_header = (
+            f"{place} থেকে {radius_label} মধ্যে পাবলিক অভিযোগ"
+            if lang == "bn"
+            else f"Showing cases within {radius_label} of {place}"
+        )
+
+    return {
+        "area_header": area_header,
+        "radius_m": radius_m,
+        "radius_label": _radius_label(radius_m, lang),
+        "label": clean_label,
+        "count": len(complaints),
+        "cases": [
+            _serialize_public_case(
+                complaint,
+                lang,
+                _annotated_distance_m(complaint),
+            )
+            for complaint in complaints
+        ],
+    }
+
+
+def _text_tokens(text: str) -> set[str]:
+    normalized = re.sub(r"[^\w\u0980-\u09FF]+", " ", (text or "").lower())
+    return {token for token in normalized.split() if len(token) >= 3 and token not in _STOPWORDS}
+
+
+def _category_roots_for(text: str) -> set[str]:
+    haystack = (text or "").lower()
+    return {
+        root
+        for root, keywords in _CATEGORY_KEYWORDS.items()
+        if any(keyword in haystack for keyword in keywords)
+    }
+
+
+def _duplicate_score(complaint: Complaint, query_tokens: set[str], query_roots: set[str]) -> float:
+    haystack = " ".join(
+        filter(
+            None,
+            (
+                complaint.raw_text_en,
+                complaint.raw_text_bn,
+                complaint.ai_category_code,
+                complaint.tracking_code,
+            ),
+        )
+    )
+    candidate_tokens = _text_tokens(haystack)
+    overlap = len(query_tokens & candidate_tokens) / len(query_tokens) if query_tokens else 0.0
+    candidate_root = (complaint.ai_category_code or "").split(".")[0].upper()
+    category_bonus = 0.6 if candidate_root and candidate_root in query_roots else 0.0
+    return overlap + category_bonus
+
+
+@require_portal_roles(PortalRole.CITIZEN)
+@require_GET
+def nearby_cases_api(request):
+    lang = _portal_lang(request)
+    payload = _nearby_cases_payload(
+        lat_value=request.GET.get("lat"),
+        lon_value=request.GET.get("lng") or request.GET.get("lon"),
+        radius_value=request.GET.get("radius"),
+        label=request.GET.get("label", ""),
+        lang=lang,
+    )
+    return JsonResponse(payload)
+
+
+@require_portal_roles(PortalRole.CITIZEN)
+@require_GET
+def check_duplicate_api(request):
+    lang = _portal_lang(request)
+    point = _parse_point(request.GET.get("lat"), request.GET.get("lng") or request.GET.get("lon"))
+    if point is None:
+        return JsonResponse({"found": False, "reason": "location_required"})
+
+    query_text = (request.GET.get("q") or "").strip()[:600]
+    queryset = (
+        Complaint.objects.filter(
+            geo_point__dwithin=(point, D(m=DUPLICATE_RADIUS_M)),
+            master_cluster__isnull=True,
+            status__in=_ACTIVE_DUPLICATE_STATUSES,
+        )
+        .annotate(
+            distance=Distance("geo_point", point),
+            subscriber_count=Count("cluster_subscriptions", distinct=True),
+            duplicate_count=Count("clustered_duplicates", distinct=True),
+        )
+        .order_by("distance")[:25]
+    )
+    candidates = list(queryset)
+    if not candidates:
+        return JsonResponse({"found": False})
+
+    query_tokens = _text_tokens(query_text)
+    query_roots = _category_roots_for(query_text)
+    best_case = None
+    best_score = -1.0
+    for candidate in candidates:
+        score = _duplicate_score(candidate, query_tokens, query_roots)
+        if score > best_score:
+            best_case = candidate
+            best_score = score
+
+    if query_text and best_score <= 0.0:
+        return JsonResponse({"found": False})
+
+    return JsonResponse(
+        {
+            "found": True,
+            "case": _serialize_public_case(
+                best_case,
+                lang,
+                _annotated_distance_m(best_case),
+            ),
+        }
+    )
+
+
+@require_portal_roles(PortalRole.CITIZEN)
+@require_POST
+def support_existing_case(request):
+    lang = _portal_lang(request)
+    complaint_id = (request.POST.get("complaint_id") or "").strip()
+    tracking_code = (request.POST.get("tracking_code") or "").strip().upper()
+    complaints = Complaint.objects.select_related("master_cluster")
+    complaint = None
+    if complaint_id:
+        complaint = complaints.filter(complaint_id=complaint_id).first()
+    elif tracking_code:
+        complaint = complaints.filter(tracking_code__iexact=tracking_code).first()
+
+    if complaint is None:
+        return JsonResponse(
+            {
+                "ok": False,
+                "message": "কেসটি খুঁজে পাওয়া যায়নি।" if lang == "bn" else "Case not found.",
+            },
+            status=404,
+        )
+
+    master = complaint.master_cluster or complaint
+    uct_hash = _portal_uct_hash(request)
+    with transaction.atomic():
+        master = Complaint.objects.select_for_update().get(pk=master.pk)
+        _subscription, created = MasterIncidentSubscription.objects.get_or_create(
+            master_complaint=master,
+            citizen_uct_hash=uct_hash,
+            defaults={
+                "duplicate_complaint": complaint if complaint.pk != master.pk else None,
+                "notify_channel": MasterIncidentSubscription.NotifyChannel.WEB,
+            },
+        )
+        supporter_count = MasterIncidentSubscription.objects.filter(master_complaint=master).count()
+        boosted_tier = None
+        if created:
+            ComplaintProgressUpdate.objects.create(
+                complaint=master,
+                officer_seat_id="CITIZEN-SUPPORT",
+                officer_name="Citizen Supporter",
+                message=(
+                    f"Citizen linked a duplicate report to this Master Incident "
+                    f"(supporter #{supporter_count})."
+                ),
+            )
+            AuditLog.objects.create(
+                complaint=master,
+                actor_id=uct_hash[:16],
+                actor_role="CITIZEN",
+                action="CITIZEN_LINKED_MASTER_INCIDENT",
+                entity_type="Complaint",
+                entity_id=str(complaint.complaint_id),
+                payload={
+                    "master_tracking_code": master.tracking_code,
+                    "supporter_count": supporter_count,
+                },
+                ip_address=request.META.get("REMOTE_ADDR") or None,
+            )
+            boosted_tier = SpatialDeduplicationService._maybe_boost_priority(master, supporter_count)
+
+    if created:
+        message = (
+            "এই অভিযোগের সঙ্গে আপনি সংযুক্ত হয়েছেন এবং এর অগ্রাধিকার বৃদ্ধি পেয়েছে।"
+            if lang == "bn"
+            else "You are now linked to this Master Incident and its priority has been boosted."
+        )
+    else:
+        message = (
+            "আপনি ইতিমধ্যে এই অভিযোগের সঙ্গে সংযুক্ত আছেন।"
+            if lang == "bn"
+            else "You are already linked to this Master Incident."
+        )
+
+    return JsonResponse(
+        {
+            "ok": True,
+            "already_linked": not created,
+            "complaint_id": str(master.complaint_id),
+            "tracking_code": master.tracking_code,
+            "report_count": supporter_count,
+            "report_label": _report_label(supporter_count, lang),
+            "status": master.status,
+            "status_label": get_status_label(master.status, lang),
+            "priority_boosted_to": boosted_tier,
+            "message": message,
+        }
+    )
+
+
 @require_POST
 def set_portal_language(request):
     lang = request.POST.get("lang", "en")
@@ -62,10 +518,233 @@ def set_portal_language(request):
     return redirect(next_url)
 
 
+# ===========================================================================
+# Role-First Login / Logout
+# ===========================================================================
+def _sanitize_next(request, raw: str) -> str:
+    """Return ``raw`` only if it is a safe same-origin path, else ''."""
+    if raw and url_has_allowed_host_and_scheme(
+        raw, allowed_hosts={request.get_host()}, require_https=request.is_secure()
+    ):
+        return raw
+    return ""
+
+
+def _role_demo_cards(request):
+    """
+    Per-role demo credentials for the 1-click 'Fill Demo Credentials' helper
+    (DEBUG / DEMO_MODE only). Reads the actually-seeded demo accounts so the
+    pre-filled phone/email always matches a real login.
+    """
+    demo_enabled = bool(getattr(settings, "DEBUG", False) or getattr(settings, "DEMO_MODE", False))
+    if not demo_enabled:
+        return []
+    usernames = [r["username"] for r in DEMO_ROLES]
+    seeded = {u.username: u for u in User.objects.filter(username__in=usernames)}
+    cards = []
+    for r in DEMO_ROLES:
+        u = seeded.get(r["username"])
+        cards.append(
+            {
+                "username": r["username"],
+                "label": r["label"],
+                "subtitle": r.get("subtitle", ""),
+                "identifier": (u.phone_number or u.email or u.username) if u else "",
+                "password": DEMO_PASSWORD,
+                "role_value": get_portal_role(u).value if u else "",
+                "seeded": bool(u),
+            }
+        )
+    return cards
+
+
+def _reg_msg(lang: str, en: str, bn: str) -> str:
+    """Pick the localized copy for a registration validation message."""
+    return bn if lang == "bn" else en
+
+
+def _register_user(request, lang: str):
+    """
+    Process the /login/ "Create account" POST — no external email/OTP provider.
+
+    Validates role/name/identifier/password, enforces a unique phone/email, then
+    creates an ACTIVE ``User`` whose attributes resolve to the chosen portal role
+    (plus a ``CitizenProfile`` for citizens), all inside one transaction.
+
+    Returns ``(user, error)``: on success ``error`` is '' and ``user`` is ready to
+    log in; on failure ``user`` is ``None`` and ``error`` is a localized message.
+    """
+    role_value = (request.POST.get("role") or "").strip()
+    name = (request.POST.get("name") or "").strip()
+    identifier = (request.POST.get("identifier") or "").strip()
+    password = request.POST.get("password") or ""
+
+    fields = registration_user_fields(role_value, secrets.token_hex(5))
+    if fields is None:
+        return None, _reg_msg(
+            lang, "Please select a valid role to register.",
+            "নিবন্ধনের জন্য একটি বৈধ রোল নির্বাচন করুন।",
+        )
+    if not name:
+        return None, _reg_msg(lang, "Please enter your full name.", "আপনার পূর্ণ নাম লিখুন।")
+    if not identifier:
+        return None, _reg_msg(
+            lang, "Please enter your phone (+8801…) or email.",
+            "আপনার ফোন (+৮৮০১…) বা ইমেইল লিখুন।",
+        )
+
+    is_email = "@" in identifier
+    is_phone = bool(re.fullmatch(r"\+?\d[\d\s-]{6,}", identifier))
+    if is_email:
+        if not re.fullmatch(r"[^@\s]+@[^@\s]+\.[^@\s]+", identifier):
+            return None, _reg_msg(
+                lang, "Enter a valid email address.", "একটি বৈধ ইমেইল ঠিকানা লিখুন।"
+            )
+    elif not is_phone:
+        return None, _reg_msg(
+            lang, "Enter a valid phone (+8801…) or email address.",
+            "একটি বৈধ ফোন (+৮৮০১…) বা ইমেইল লিখুন।",
+        )
+
+    if len(password) < 8:
+        return None, _reg_msg(
+            lang, "Password must be at least 8 characters.",
+            "পাসওয়ার্ড কমপক্ষে ৮ অক্ষরের হতে হবে।",
+        )
+
+    if User.objects.filter(
+        Q(username__iexact=identifier)
+        | Q(email__iexact=identifier)
+        | Q(phone_number=identifier)
+    ).exists():
+        return None, _reg_msg(
+            lang, "That phone/email is already registered — please sign in instead.",
+            "এই ফোন/ইমেইল ইতিমধ্যে নিবন্ধিত — অনুগ্রহ করে সাইন ইন করুন।",
+        )
+
+    first, _, last = name.partition(" ")
+    try:
+        with transaction.atomic():
+            user = User.objects.create_user(
+                username=identifier,
+                email=identifier if is_email else "",
+                password=password,
+                first_name=first[:150],
+                last_name=last[:150],
+                phone_number="" if is_email else identifier,
+                preferred_language=lang,
+                is_active=True,
+                **fields,
+            )
+            if fields["account_type"] == User.AccountType.CITIZEN:
+                salt = secrets.token_hex(16)
+                CitizenProfile.objects.create(
+                    user=user,
+                    unified_citizen_token=hashlib.sha256(
+                        f"uct:self:{user.id}:{salt}".encode()
+                    ).hexdigest(),
+                    pseudonymous_public_hash=hashlib.sha256(
+                        f"pub:self:{user.id}:{salt}".encode()
+                    ).hexdigest(),
+                    identity_provider=CitizenProfile.IdentityProvider.MOBILE_OTP,
+                    identity_verified=False,
+                )
+    except IntegrityError:
+        return None, _reg_msg(
+            lang, "That account already exists — please sign in instead.",
+            "এই অ্যাকাউন্ট ইতিমধ্যে আছে — অনুগ্রহ করে সাইন ইন করুন।",
+        )
+    return user, ""
+
+
+def login_view(request):
+    """
+    Role-first bilingual access page served at /login/, with two tabs:
+      • Sign in        — Phone (+8801…) or Email + password.
+      • Create account — self-service registration for a chosen role.
+    POSTs carry a hidden ``mode`` ("signin" | "register") so both forms share /login/.
+    """
+    next_url = _sanitize_next(request, request.POST.get("next") or request.GET.get("next") or "")
+    if request.user.is_authenticated:
+        return redirect(next_url or primary_workspace_url(request.user))
+
+    lang = _portal_lang(request)
+    error = ""
+    active_tab = "signin"
+    reg = {"role": "", "name": "", "identifier": ""}
+
+    if request.method == "POST":
+        mode = (request.POST.get("mode") or "signin").strip()
+
+        if mode == "register":
+            active_tab = "register"
+            reg = {
+                "role": request.POST.get("role", ""),
+                "name": request.POST.get("name", ""),
+                "identifier": request.POST.get("identifier", ""),
+            }
+            user, error = _register_user(request, lang)
+            if user is not None:
+                auth_login(request, user, backend="django.contrib.auth.backends.ModelBackend")
+                return redirect(next_url or primary_workspace_url(user))
+        else:
+            identifier = (request.POST.get("identifier") or "").strip()
+            password = request.POST.get("password") or ""
+            user_obj = (
+                User.objects.filter(
+                    Q(phone_number=identifier)
+                    | Q(email__iexact=identifier)
+                    | Q(username__iexact=identifier)
+                ).first()
+                if identifier
+                else None
+            )
+            authed = (
+                authenticate(request, username=user_obj.username, password=password)
+                if user_obj
+                else None
+            )
+            if authed is not None and authed.is_active:
+                auth_login(request, authed, backend="django.contrib.auth.backends.ModelBackend")
+                return redirect(next_url or primary_workspace_url(authed))
+            error = (
+                "ফোন/ইমেইল বা পাসওয়ার্ড সঠিক নয়।"
+                if lang == "bn"
+                else "Invalid phone/email or password."
+            )
+
+    return render(
+        request,
+        "portal/login.html",
+        {
+            "active_nav": "",
+            "next": next_url,
+            "error": error,
+            "active_tab": active_tab,
+            "reg": reg,
+            "demo_cards": _role_demo_cards(request),
+        },
+    )
+
+
+@require_POST
+def logout_view(request):
+    auth_logout(request)
+    return redirect("/login/")
+
+
+@require_portal_roles(PortalRole.CITIZEN)
 @require_GET
 def portal_home(request):
     """Citizen Web Portal with real voice/photo intake, live timeline & Two-Key Verification modal."""
-    recent_complaints = Complaint.objects.select_related("workflow_tracker").order_by("-created_at")[:8]
+    lang = _portal_lang(request)
+    initial_nearby = _nearby_cases_payload(
+        lat_value="23.8069",
+        lon_value="90.3687",
+        radius_value=str(int(NEARBY_DEFAULT_RADIUS_M)),
+        label="মিরপুর-১০, ঢাকা" if lang == "bn" else "Mirpur-10, Dhaka",
+        lang=lang,
+    )
     pending_qs = (
         Complaint.objects.filter(
             status__in=(
@@ -102,13 +781,20 @@ def portal_home(request):
         "portal/index.html",
         {
             "active_nav": "citizen",
-            "recent_complaints": recent_complaints,
+            "nearby_cases_json": (
+                json.dumps(initial_nearby["cases"], ensure_ascii=False)
+                .replace("<", "\\u003c")
+                .replace(">", "\\u003e")
+                .replace("&", "\\u0026")
+            ),
+            "nearby_area_header": initial_nearby["area_header"],
             "pending_verify_cases": pending_verify_cases,
             "pending_verify_json": json.dumps(pending_verify_cases),
         },
     )
 
 
+@require_portal_roles(PortalRole.CITIZEN)
 @require_POST
 def htmx_submit_complaint(request):
     """Saves real photo/voice files locally and runs instant synchronous AI triage + PostGIS routing."""
@@ -137,8 +823,7 @@ def htmx_submit_complaint(request):
         except ValueError:
             point = None
 
-    uct_seed = str(request.user.id) if request.user.is_authenticated else request.META.get("REMOTE_ADDR", "guest")
-    uct_hash = hashlib.sha256(f"portal:{uct_seed}".encode("utf-8")).hexdigest()
+    uct_hash = _portal_uct_hash(request)
 
     complaint = Complaint.objects.create(
         citizen_uct_hash=uct_hash,
@@ -155,6 +840,12 @@ def htmx_submit_complaint(request):
         photo_urls=[photo_url] if photo_url else [],
         use_remote_ai=use_remote,
     )
+    if complaint.master_cluster_id is None:
+        SpatialDeduplicationService.deduplicate_and_cluster(
+            complaint=complaint,
+            radius_m=CLUSTER_AUTO_LINK_RADIUS_M,
+            actor_id="PORTAL-CITIZEN-SUBMIT",
+        )
     child_tickets = list(Complaint.objects.filter(parent_case=complaint))
     CitizenNotification.dispatch_event(
         complaint=complaint,
@@ -179,6 +870,7 @@ def htmx_submit_complaint(request):
     )
 
 
+@require_portal_roles(PortalRole.CITIZEN)
 @require_POST
 def htmx_clarify_complaint(request, complaint_id):
     """Appends citizen answers to <60% AI clarifying questions and re-runs triage to finalize routing."""
@@ -206,10 +898,24 @@ def htmx_clarify_complaint(request, complaint_id):
     )
 
 
+@require_portal_roles(PortalRole.CITIZEN)
 @require_POST
 def htmx_two_key_verdict(request, complaint_id):
     """Interactive Two-Key Citizen Verification Accept/Reject handler writing SHA-256 AuditLog."""
     complaint = get_object_or_404(Complaint, complaint_id=complaint_id)
+
+    # RBAC: a citizen may only cast a Two-Key verdict on a complaint they own
+    # (their own citizen_uct_hash). See apps.accounts.rbac.citizen_owns_complaint
+    # for the ownership rule and the documented DEBUG/DEMO citizen_demo exception.
+    if not citizen_owns_complaint(request, complaint):
+        lang = _portal_lang(request)
+        msg = (
+            "আপনি শুধুমাত্র নিজের অভিযোগই যাচাই করতে পারবেন।"
+            if lang == "bn"
+            else "You can only verify your own complaint — Two-Key ownership check failed."
+        )
+        return forbidden_response(request, message=msg)
+
     verdict = request.POST.get("verdict", "").strip().upper()
     feedback = request.POST.get("feedback", "").strip()
     evidence_urls = []
@@ -248,6 +954,7 @@ def htmx_two_key_verdict(request, complaint_id):
     )
 
 
+@require_portal_roles(PortalRole.CITIZEN)
 @require_GET
 def htmx_track_complaint(request):
     """HTMX live timeline tracker: Parent/Child progress, e-GP milestones, Master Incident count."""
@@ -294,8 +1001,12 @@ def htmx_track_complaint(request):
     )
 
 
+@require_portal_roles(PortalRole.UDC_OPERATOR)
 def udc_desk(request):
-    """UDC Assisted-Intake Desk for 4,500+ Union Digital Center operators with printable receipt."""
+    """UDC Assisted-Intake Desk for 4,500+ Union Digital Center operators with printable receipt.
+
+    RBAC: UDC Operators only (Super Admin bypasses). No cross-role access.
+    """
     receipt_complaint = None
     if request.method == "POST":
         citizen_name = request.POST.get("citizen_name", "").strip()
@@ -336,18 +1047,44 @@ def udc_desk(request):
     )
 
 
+@require_portal_roles(PortalRole.OFFICER)
 @require_GET
 def officer_workspace(request):
-    """Officer Workspace: Seat queue, live SLA badges, and interactive HTMX governance modals."""
-    seat_id = request.GET.get("seat_id", "").strip()
-    if not seat_id and request.user.is_authenticated and getattr(request.user, "doptor_seat_id", ""):
-        seat_id = request.user.doptor_seat_id
+    """Officer Workspace: Seat queue, live SLA badges, and interactive HTMX governance modals.
+
+    RBAC: GRO / Unit Supervisors only (Super Admin bypasses). GROs are strictly
+    confined (Seat Isolation) to their own seat + subordinate seats; any ``seat_id``
+    override outside that scope (including ``ALL``) is ignored. Super Admin sees all.
+    """
+    role = get_portal_role(request.user)
+    requested_seat = request.GET.get("seat_id", "").strip()
 
     qs = TicketAssignment.objects.select_related(
         "complaint", "complaint__workflow_tracker"
     ).filter(is_active=True)
-    if seat_id and seat_id != "ALL":
-        qs = qs.filter(doptor_seat_id=seat_id)
+
+    if role == PortalRole.SUPER_ADMIN:
+        # Full oversight: may inspect any single seat or all active seats.
+        seat_id = requested_seat or (getattr(request.user, "doptor_seat_id", "") or "")
+        if seat_id and seat_id != "ALL":
+            qs = qs.filter(doptor_seat_id=seat_id)
+        seat_label = seat_id or "All active seats"
+        all_seats = DoptorSeat.objects.select_related("office").filter(is_active=True)[:50]
+    else:
+        # Seat Isolation: clamp strictly to controlled (own + subordinate) seats.
+        controlled = get_controlled_seat_ids(request.user)
+        if requested_seat and requested_seat in controlled:
+            qs = qs.filter(doptor_seat_id=requested_seat)
+            seat_label = requested_seat
+        else:
+            # Never widen beyond the controlled set (sentinel avoids an empty __in).
+            qs = qs.filter(doptor_seat_id__in=controlled or {"__no_seat__"})
+            seat_label = getattr(request.user, "doptor_seat_id", "") or "your seats"
+        all_seats = DoptorSeat.objects.select_related("office").filter(
+            doptor_seat_id__in=controlled or {"__no_seat__"}, is_active=True
+        )
+
+    seat_id = seat_label
     assignments = list(qs.order_by("due_at")[:30])
 
     triage_flags = {
@@ -385,7 +1122,7 @@ def officer_workspace(request):
             "active_nav": "officer",
             "seat_id": seat_id or "All active seats",
             "rows": rows,
-            "all_seats": DoptorSeat.objects.select_related("office").filter(is_active=True)[:50],
+            "all_seats": all_seats,
             "field_seats": DoptorSeat.objects.select_related("office").filter(
                 role_level=RoleLevel.FIELD_WORKER, is_active=True
             )[:25],
@@ -393,10 +1130,26 @@ def officer_workspace(request):
     )
 
 
+@require_portal_roles(PortalRole.OFFICER)
 @require_POST
 def htmx_officer_action(request, complaint_id):
-    """Interactive Officer Workspace HTMX action handler with SHA-256 AuditLog."""
+    """Interactive Officer Workspace HTMX action handler with SHA-256 AuditLog.
+
+    RBAC: GRO / Unit Supervisors only (Super Admin bypasses). Seat Isolation — an
+    officer may only mutate a ticket actively assigned to their own seat or a
+    subordinate seat; otherwise HTTP 403. Super Admin bypasses seat isolation.
+    """
     complaint = get_object_or_404(Complaint, complaint_id=complaint_id)
+
+    if not officer_can_act_on_complaint(request.user, complaint):
+        lang = _portal_lang(request)
+        msg = (
+            "এই টিকিটটি আপনার আসনে বরাদ্দ নয় — কেবল নিজ আসনের টিকিটেই কাজ করা যাবে।"
+            if lang == "bn"
+            else "Seat Isolation: this ticket is not assigned to your seat — you may only act on your own seat's tickets."
+        )
+        return forbidden_response(request, message=msg)
+
     action = request.POST.get("action", "").strip()
     actor_id = str(request.user.id) if request.user.is_authenticated else "OFFICER-DEMO"
     actor_seat = (
@@ -448,8 +1201,9 @@ def htmx_officer_action(request, complaint_id):
             )
             AuditLog.objects.create(
                 complaint=complaint,
-                actor_type="OFFICER",
-                actor_id=seat_id,
+                actor_id=actor_id,
+                actor_seat_id=seat_id,
+                actor_role="OFFICER",
                 action="OFFICER_PROGRESS_UPDATE",
                 payload={"message": progress_msg[:240]},
             )
@@ -522,16 +1276,27 @@ def htmx_officer_action(request, complaint_id):
     return render(request, "portal/partials/action_toast.html", {"ok": ok, "message": msg})
 
 
+@require_portal_roles(PortalRole.FIELD_WORKER)
 @require_GET
 def field_worker_view(request):
-    """Mobile-responsive Field Worker view with 100m Geofence Google Map & real photo upload."""
+    """Mobile-responsive Field Worker view with 100m Geofence Google Map & real photo upload.
+
+    RBAC: Field Workers only (Super Admin bypasses). Assignment Isolation —
+    a field worker only sees tickets actively assigned to their own seat.
+    """
     active_tickets = Complaint.objects.filter(
         status__in=(
             Complaint.ComplaintStatus.IN_PROGRESS,
             Complaint.ComplaintStatus.ROUTED,
             Complaint.ComplaintStatus.ASSIGNED,
         )
-    ).order_by("sla_deadline_at")[:15]
+    )
+    if get_portal_role(request.user) != PortalRole.SUPER_ADMIN:
+        seat_id = getattr(request.user, "doptor_seat_id", "") or "__no_seat__"
+        active_tickets = active_tickets.filter(
+            assignments__doptor_seat_id=seat_id, assignments__is_active=True
+        ).distinct()
+    active_tickets = active_tickets.order_by("sla_deadline_at")[:15]
     return render(
         request,
         "portal/field_worker.html",
@@ -546,12 +1311,35 @@ def field_worker_view(request):
     )
 
 
+@require_portal_roles(PortalRole.FIELD_WORKER)
 @require_POST
 def htmx_field_submit_resolution(request):
-    """Real Field Worker multipart photo upload + 100m PostGIS gate -> PENDING_CITIZEN_VERIFY."""
+    """Real Field Worker multipart photo upload + 100m PostGIS gate -> PENDING_CITIZEN_VERIFY.
+
+    RBAC: Assignment Isolation — a field worker may only submit a resolution for a
+    ticket actively assigned to their own seat (HTTP 403 otherwise), and the
+    ``submitted_by_seat`` is forced to the worker's own seat (client value ignored).
+    A field worker can never set a ticket to CLOSED directly (Two-Key citizen rule
+    is enforced by the workflow engine, which routes to PENDING_CITIZEN_VERIFY).
+    """
     complaint_id = request.POST.get("complaint_id", "").strip()
     complaint = get_object_or_404(Complaint, complaint_id=complaint_id)
-    submitted_by_seat = request.POST.get("submitted_by_seat", "SEAT-DPDC-MIRPUR-FW")
+
+    if not field_worker_can_handle(request.user, complaint):
+        lang = _portal_lang(request)
+        msg = (
+            "এই টিকিটটি আপনার আসনে বরাদ্দ নয় — কেবল নিজ আসনের টিকিটেই সমাধান জমা দেওয়া যাবে।"
+            if lang == "bn"
+            else "Assignment Isolation: this ticket is not assigned to your seat — you cannot submit a resolution for it."
+        )
+        return forbidden_response(request, message=msg)
+
+    user_seat = getattr(request.user, "doptor_seat_id", "") or ""
+    if get_portal_role(request.user) != PortalRole.SUPER_ADMIN and user_seat:
+        # Never trust a client-supplied seat for a field worker: bind to own seat.
+        submitted_by_seat = user_seat
+    else:
+        submitted_by_seat = request.POST.get("submitted_by_seat", "SEAT-DPDC-MIRPUR-FW")
     supervisor_seat = request.POST.get("supervisor_signoff_seat", "SEAT-DPDC-MIRPUR-SUP")
     work_summary = request.POST.get("work_summary", "").strip()
     after_lat = float(request.POST.get("after_lat", "23.8070"))
@@ -597,9 +1385,13 @@ def htmx_field_submit_resolution(request):
     return render(request, "portal/partials/action_toast.html", {"ok": ok, "message": msg})
 
 
+@require_portal_roles(PortalRole.COMMAND)
 @require_GET
 def command_center(request):
-    """Appellate, Arbitration & National Command Center Dashboard with Live Google Maps."""
+    """Appellate, Arbitration & National Command Center Dashboard with Live Google Maps.
+
+    RBAC: Command tier only (Command Admin / DC Arbitrator / superuser).
+    """
     arbitration_cases = list(
         ArbitrationCase.objects.select_related("complaint").filter(resolved_at__isnull=True)[:20]
     )
@@ -661,9 +1453,13 @@ def command_center(request):
     )
 
 
+@require_portal_roles(PortalRole.COMMAND)
 @require_POST
 def htmx_toggle_crisis_mode(request):
-    """Interactively activates/deactivates the Sylhet/Feni Crisis Zone & updates P1 Rescue + SLA freeze."""
+    """Interactively activates/deactivates the Sylhet/Feni Crisis Zone & updates P1 Rescue + SLA freeze.
+
+    RBAC: Command tier only — Disaster Crisis Mode is a national command action.
+    """
     crisis_code = "FLOOD-SYLHET-FENI-2026"
     existing = CrisisZone.objects.filter(crisis_code=crisis_code, is_active=True).first()
     seat_id = (
@@ -703,6 +1499,7 @@ def htmx_toggle_crisis_mode(request):
     return resp
 
 
+@require_portal_roles(PortalRole.COMMAND)
 @require_GET
 def export_ddcc_csv(request):
     response = HttpResponse(content_type="text/csv; charset=utf-8")
@@ -727,6 +1524,7 @@ def export_ddcc_csv(request):
     return response
 
 
+@require_portal_roles(PortalRole.COMMAND)
 @require_GET
 def export_ddcc_print_report(request):
     items = list(DDCCAgendaItem.objects.select_related("complaint", "escalation_event").all())
@@ -1072,9 +1870,10 @@ def htmx_citizen_otp_verify(request):
     return resp
 
 
+@require_portal_login
 @require_POST
 def htmx_mark_notifications_read(request):
-    """FR09: Mark citizen notifications as read."""
+    """FR09: Mark citizen notifications as read (any authenticated portal user)."""
     if request.user.is_authenticated:
         CitizenNotification.objects.filter(user=request.user, is_read=False).update(is_read=True)
     CitizenNotification.objects.filter(is_read=False).update(is_read=True)
@@ -1085,9 +1884,13 @@ def htmx_mark_notifications_read(request):
     )
 
 
+@require_portal_roles(PortalRole.COMMAND)
 @require_POST
 def htmx_esb_test_sync(request, agency_code: str):
-    """FR020: Trigger live ESB health & sync test for GRS, Doptor, myGov, e-Nothi, WASA, DESCO/DPDC."""
+    """FR020: Trigger live ESB health & sync test for GRS, Doptor, myGov, e-Nothi, WASA, DESCO/DPDC.
+
+    RBAC: Command tier only — ESB Test Sync is a national command / integration action.
+    """
     import uuid as _uuid
 
     endpoint = get_object_or_404(AgencyEndpoint, agency_code=agency_code)

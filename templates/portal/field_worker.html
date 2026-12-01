@@ -212,8 +212,8 @@
       initFallbackLeaflet() {
         if (this.lmap) return;
         this.lmap = L.map("field-geofence-map").setView([this.incidentLat, this.incidentLon], 17);
-        L.tileLayer("https://{s}.basemaps.cartocdn.com/rastertiles/voyager/{z}/{x}/{y}{r}.png", {
-          subdomains: "abcd", maxZoom: 19, attribution: "&copy; OpenStreetMap &copy; CARTO"
+        L.tileLayer("https://server.arcgisonline.com/ArcGIS/rest/services/World_Street_Map/MapServer/tile/{z}/{y}/{x}", {
+          maxZoom: 19, attribution: "Tiles &copy; Esri"
         }).addTo(this.lmap);
         this.lIncident = L.marker([this.incidentLat, this.incidentLon]).bindPopup("Incident Pin").addTo(this.lmap);
         this.lCircle = L.circle([this.incidentLat, this.incidentLon], { color: "#0F5C43", fillColor: "#0F5C43", fillOpacity: 0.14, radius: 100 }).addTo(this.lmap);

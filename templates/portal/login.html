@@ -1,0 +1,181 @@
+{% extends "portal/base.html" %}
+
+{% block title %}{% if portal_lang == 'bn' %}প্রবেশ / নিবন্ধন{% else %}Sign in / Register{% endif %} · {{ t.brand_title }}{% endblock %}
+
+{% block content %}
+<style>[x-cloak]{display:none!important;}</style>
+<div class="max-w-md mx-auto py-6 sm:py-10"
+     x-data="{ tab: '{{ active_tab|default:'signin' }}',
+               fill(id, pw, role){ this.tab = 'signin'; this.$nextTick(() => { this.$refs.identifier.value = id; this.$refs.password.value = pw; if (role) this.$refs.role.value = role; this.$refs.password.focus(); }); } }">
+
+  <div class="text-center space-y-1 mb-6">
+    <div class="inline-flex items-center justify-center w-12 h-12 rounded-xl bg-civic text-white mb-2" aria-hidden="true">
+      <svg class="w-6 h-6" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5"><path d="M12 3l8 4v6c0 5-3.5 7.5-8 8-4.5-.5-8-3-8-8V7l8-4z"/><path d="M9 12l2 2 4-4"/></svg>
+    </div>
+    <h1 class="text-2xl font-semibold text-ink">
+      {% if portal_lang == 'bn' %}প্রতিকার-এ প্রবেশ করুন{% else %}Access Protikar{% endif %}
+    </h1>
+    <p class="text-sm text-ink-secondary">
+      {% if portal_lang == 'bn' %}রোল নির্বাচন করে সাইন ইন করুন বা নতুন অ্যাকাউন্ট তৈরি করুন{% else %}Select your role to sign in, or create a new account{% endif %}
+    </p>
+  </div>
+
+  {% if error %}
+  <div class="mb-4 rounded-lg border border-crimson bg-crimson-tint text-crimson px-4 py-3 text-sm" role="alert">{{ error }}</div>
+  {% endif %}
+
+  <!-- Tab switcher -->
+  <div class="flex gap-1 p-1 mb-4 rounded-xl bg-canvas border border-hairline" role="tablist">
+    <button type="button" id="tab-signin" @click="tab='signin'"
+            :class="tab==='signin' ? 'bg-surface text-ink shadow-sm' : 'text-ink-secondary hover:text-ink'"
+            class="flex-1 px-3 py-2 rounded-lg text-sm font-medium transition-colors">
+      {% if portal_lang == 'bn' %}সাইন ইন{% else %}Sign in{% endif %}
+    </button>
+    <button type="button" id="tab-register" @click="tab='register'"
+            :class="tab==='register' ? 'bg-surface text-ink shadow-sm' : 'text-ink-secondary hover:text-ink'"
+            class="flex-1 px-3 py-2 rounded-lg text-sm font-medium transition-colors">
+      {% if portal_lang == 'bn' %}নতুন অ্যাকাউন্ট{% else %}Create account{% endif %}
+    </button>
+  </div>
+
+  {# ============================ SIGN IN ============================ #}
+  <div x-show="tab==='signin'" x-cloak>
+    <form method="post" action="{% url 'portal:login' %}" class="space-y-3.5 bg-surface border border-hairline rounded-xl p-5">
+      {% csrf_token %}
+      <input type="hidden" name="mode" value="signin">
+      <input type="hidden" name="next" value="{{ next }}">
+
+      <div>
+        <label for="role" class="block text-xs font-medium text-ink-secondary mb-1">
+          {% if portal_lang == 'bn' %}১. আপনার রোল{% else %}1. Your role{% endif %}
+        </label>
+        <select id="role" name="role" x-ref="role" class="w-full rounded-lg border border-hairline bg-surface px-3 py-2 text-sm text-ink">
+          <option value="">{% if portal_lang == 'bn' %}— রোল নির্বাচন করুন —{% else %}— Select a role —{% endif %}</option>
+          <option value="CITIZEN">{% if portal_lang == 'bn' %}নাগরিক{% else %}Citizen{% endif %}</option>
+          <option value="UDC_OPERATOR">{% if portal_lang == 'bn' %}ইউডিসি অপারেটর{% else %}UDC Operator{% endif %}</option>
+          <option value="OFFICER">{% if portal_lang == 'bn' %}জিআরও / সুপারভাইজার{% else %}GRO / Supervisor{% endif %}</option>
+          <option value="FIELD_WORKER">{% if portal_lang == 'bn' %}মাঠকর্মী{% else %}Field Worker{% endif %}</option>
+          <option value="COMMAND">{% if portal_lang == 'bn' %}কমান্ড অ্যাডমিন{% else %}Command Admin{% endif %}</option>
+          <option value="SUPER_ADMIN">{% if portal_lang == 'bn' %}অ্যাডমিন{% else %}Admin{% endif %}</option>
+        </select>
+      </div>
+
+      <div>
+        <label for="identifier" class="block text-xs font-medium text-ink-secondary mb-1">
+          {% if portal_lang == 'bn' %}২. ফোন নম্বর বা ইমেইল{% else %}2. Phone number or Email{% endif %}
+        </label>
+        <input id="identifier" x-ref="identifier" name="identifier" required autocomplete="username"
+               placeholder="+8801XXXXXXXXX" class="w-full rounded-lg border border-hairline px-3 py-2 text-sm">
+      </div>
+
+      <div>
+        <label for="password" class="block text-xs font-medium text-ink-secondary mb-1">
+          {% if portal_lang == 'bn' %}৩. পাসওয়ার্ড{% else %}3. Password{% endif %}
+        </label>
+        <input id="password" x-ref="password" name="password" type="password" required autocomplete="current-password"
+               class="w-full rounded-lg border border-hairline px-3 py-2 text-sm">
+      </div>
+
+      <button type="submit" class="w-full px-4 py-2.5 rounded-lg bg-civic text-white text-sm font-medium hover:bg-civic-hover transition-colors">
+        {% if portal_lang == 'bn' %}সাইন ইন করুন{% else %}Sign in{% endif %}
+      </button>
+
+      <p class="text-center text-[11px] text-ink-muted pt-1">
+        {% if portal_lang == 'bn' %}স্বচ্ছতা ড্যাশবোর্ড লগইন ছাড়াই দেখুন{% else %}View the transparency dashboard without signing in{% endif %}
+        — <a href="{% url 'portal:analytics' %}" class="text-civic hover:underline">{% if portal_lang == 'bn' %}বিশ্লেষণ{% else %}Analytics{% endif %}</a>
+      </p>
+    </form>
+
+    {% if demo_cards %}
+    <div class="mt-5 rounded-xl border border-dashed border-hairline bg-canvas p-4">
+      <p class="text-xs font-semibold text-ink mb-2 flex items-center gap-1.5">
+        <span class="w-1.5 h-1.5 rounded-full bg-amberwarn"></span>
+        {% if portal_lang == 'bn' %}ডেমো ক্রেডেনশিয়াল — ১-ক্লিকে পূরণ করুন{% else %}Demo credentials — 1-click fill (DEBUG){% endif %}
+      </p>
+      <div class="grid sm:grid-cols-2 gap-1.5">
+        {% for c in demo_cards %}
+        <button type="button"
+                @click="fill('{{ c.identifier|escapejs }}', '{{ c.password|escapejs }}', '{{ c.role_value|escapejs }}')"
+                class="text-left px-3 py-1.5 rounded-lg border border-hairline bg-surface text-xs hover:border-civic transition-colors {% if not c.seeded %}opacity-40 pointer-events-none{% endif %}"
+                {% if not c.seeded %}disabled title="Run: manage.py seed_demo_data"{% endif %}>
+          <span class="block font-medium text-ink">{{ c.label }}</span>
+          <span class="block font-mono text-[10px] text-ink-muted truncate">{{ c.identifier|default:"not seeded" }}</span>
+        </button>
+        {% endfor %}
+      </div>
+      <p class="mt-2 text-[11px] text-ink-muted">
+        {% if portal_lang == 'bn' %}সকল ডেমো পাসওয়ার্ড{% else %}All demo passwords{% endif %}:
+        <span class="font-mono text-ink">{{ demo_cards.0.password }}</span>
+      </p>
+    </div>
+    {% endif %}
+  </div>
+
+  {# ========================== CREATE ACCOUNT ========================== #}
+  <div x-show="tab==='register'" x-cloak>
+    <form method="post" action="{% url 'portal:login' %}" class="space-y-3.5 bg-surface border border-hairline rounded-xl p-5">
+      {% csrf_token %}
+      <input type="hidden" name="mode" value="register">
+      <input type="hidden" name="next" value="{{ next }}">
+
+      <div>
+        <label for="reg_role" class="block text-xs font-medium text-ink-secondary mb-1">
+          {% if portal_lang == 'bn' %}১. আমি একজন{% else %}1. I am a{% endif %}
+        </label>
+        <select id="reg_role" name="role" class="w-full rounded-lg border border-hairline bg-surface px-3 py-2 text-sm text-ink">
+          <option value="">{% if portal_lang == 'bn' %}— রোল নির্বাচন করুন —{% else %}— Select a role —{% endif %}</option>
+          <option value="CITIZEN" {% if reg.role == 'CITIZEN' %}selected{% endif %}>{% if portal_lang == 'bn' %}নাগরিক{% else %}Citizen{% endif %}</option>
+          <option value="UDC_OPERATOR" {% if reg.role == 'UDC_OPERATOR' %}selected{% endif %}>{% if portal_lang == 'bn' %}ইউডিসি অপারেটর{% else %}UDC Operator{% endif %}</option>
+          <option value="OFFICER" {% if reg.role == 'OFFICER' %}selected{% endif %}>{% if portal_lang == 'bn' %}জিআরও / সুপারভাইজার{% else %}GRO / Supervisor{% endif %}</option>
+          <option value="FIELD_WORKER" {% if reg.role == 'FIELD_WORKER' %}selected{% endif %}>{% if portal_lang == 'bn' %}মাঠকর্মী{% else %}Field Worker{% endif %}</option>
+          <option value="COMMAND" {% if reg.role == 'COMMAND' %}selected{% endif %}>{% if portal_lang == 'bn' %}কমান্ড অ্যাডমিন{% else %}Command Admin{% endif %}</option>
+        </select>
+      </div>
+
+      <div>
+        <label for="reg_name" class="block text-xs font-medium text-ink-secondary mb-1">
+          {% if portal_lang == 'bn' %}২. পূর্ণ নাম{% else %}2. Full name{% endif %}
+        </label>
+        <input id="reg_name" name="name" required autocomplete="name" value="{{ reg.name }}"
+               placeholder="{% if portal_lang == 'bn' %}আপনার নাম{% else %}Your name{% endif %}"
+               class="w-full rounded-lg border border-hairline px-3 py-2 text-sm">
+      </div>
+
+      <div>
+        <label for="reg_identifier" class="block text-xs font-medium text-ink-secondary mb-1">
+          {% if portal_lang == 'bn' %}৩. ফোন (+৮৮০১…) বা ইমেইল{% else %}3. Phone (+8801…) or Email{% endif %}
+        </label>
+        <input id="reg_identifier" name="identifier" required autocomplete="username" value="{{ reg.identifier }}"
+               placeholder="+8801XXXXXXXXX  ·  you@gmail.com"
+               class="w-full rounded-lg border border-hairline px-3 py-2 text-sm">
+      </div>
+
+      <div>
+        <label for="reg_password" class="block text-xs font-medium text-ink-secondary mb-1">
+          {% if portal_lang == 'bn' %}৪. পাসওয়ার্ড{% else %}4. Password{% endif %}
+        </label>
+        <input id="reg_password" name="password" type="password" required autocomplete="new-password"
+               minlength="8" class="w-full rounded-lg border border-hairline px-3 py-2 text-sm">
+        <p class="mt-1 text-[11px] text-ink-muted">
+          {% if portal_lang == 'bn' %}কমপক্ষে ৮ অক্ষর।{% else %}At least 8 characters.{% endif %}
+        </p>
+      </div>
+
+      <button type="submit" class="w-full px-4 py-2.5 rounded-lg bg-civic text-white text-sm font-medium hover:bg-civic-hover transition-colors">
+        {% if portal_lang == 'bn' %}অ্যাকাউন্ট তৈরি করে চালিয়ে যান{% else %}Create account & continue{% endif %}
+      </button>
+
+      <p class="text-center text-[11px] text-ink-muted pt-1">
+        {% if portal_lang == 'bn' %}নিবন্ধনের মাধ্যমে আপনি সক্রিয় অ্যাকাউন্ট পাবেন এবং সাথে সাথে লগইন হবেন।{% else %}Registering creates an active account and signs you in immediately — no email or OTP needed.{% endif %}
+      </p>
+    </form>
+
+    <p class="text-center text-xs text-ink-secondary pt-3">
+      {% if portal_lang == 'bn' %}ইতিমধ্যে অ্যাকাউন্ট আছে?{% else %}Already have an account?{% endif %}
+      <button type="button" @click="tab='signin'" class="text-civic font-medium hover:underline">
+        {% if portal_lang == 'bn' %}সাইন ইন করুন{% else %}Sign in{% endif %}
+      </button>
+    </p>
+  </div>
+</div>
+{% endblock %}
