@@ -1,16 +1,20 @@
 from django.urls import path
 
 from apps.portal.views import (
+    authority_dashboard,
     check_duplicate_api,
     command_center,
     export_ddcc_csv,
     export_ddcc_print_report,
     field_worker_view,
+    htmx_ai_suggest,
     htmx_citizen_otp_request,
     htmx_citizen_otp_verify,
     htmx_clarify_complaint,
     htmx_esb_test_sync,
+    htmx_field_progress_update,
     htmx_field_submit_resolution,
+    htmx_resolution_review,
     htmx_mark_notifications_read,
     htmx_officer_action,
     htmx_submit_complaint,
@@ -29,12 +33,15 @@ from apps.portal.views import (
     set_portal_language,
     support_existing_case,
     udc_desk,
+    whistleblower_view,
 )
 
 app_name = "portal"
 
 urlpatterns = [
     path("", portal_home, name="home"),
+    path("whistleblower/", whistleblower_view, name="whistleblower"),
+    path("authority/", authority_dashboard, name="authority-dashboard"),
     path("login/", login_view, name="login"),
     path("logout/", logout_view, name="logout"),
     path("manifest.json", pwa_manifest, name="pwa-manifest"),
@@ -46,12 +53,15 @@ urlpatterns = [
     path("htmx/auth/otp-request/", htmx_citizen_otp_request, name="htmx-otp-request"),
     path("htmx/auth/otp-verify/", htmx_citizen_otp_verify, name="htmx-otp-verify"),
     path("htmx/notifications/mark-read/", htmx_mark_notifications_read, name="htmx-notif-mark-read"),
+    path("htmx/ai-suggest/", htmx_ai_suggest, name="htmx-ai-suggest"),
     path("htmx/submit/", htmx_submit_complaint, name="htmx-submit"),
     path("htmx/clarify/<uuid:complaint_id>/", htmx_clarify_complaint, name="htmx-clarify"),
     path("htmx/two-key/<uuid:complaint_id>/verdict/", htmx_two_key_verdict, name="htmx-two-key-verdict"),
     path("htmx/track/", htmx_track_complaint, name="htmx-track"),
     path("htmx/officer/<uuid:complaint_id>/action/", htmx_officer_action, name="htmx-officer-action"),
     path("htmx/field/submit-resolution/", htmx_field_submit_resolution, name="htmx-field-submit"),
+    path("htmx/field/progress-update/", htmx_field_progress_update, name="htmx-field-progress-update"),
+    path("htmx/resolution/<uuid:report_id>/review/", htmx_resolution_review, name="htmx-resolution-review"),
     path("htmx/command/toggle-crisis/", htmx_toggle_crisis_mode, name="htmx-toggle-crisis"),
     path("htmx/command/esb-sync/<str:agency_code>/", htmx_esb_test_sync, name="htmx-esb-sync"),
     path("htmx/analytics/verify-audit-chain/", htmx_verify_audit_chain, name="htmx-verify-audit-chain"),

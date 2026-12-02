@@ -200,6 +200,15 @@ class DemoRoleSwitchView(APIView):
     permission_classes = [AllowAny]
 
     def post(self, request):
+        # Hardened: role-switching without signing in is forbidden. Only a Super
+        # Admin may use the switcher; every other user must log out and sign in
+        # through /login/ to change roles.
+        if not (request.user.is_authenticated and request.user.is_superuser):
+            return Response(
+                {"detail": "Role switching requires signing in via /login/. "
+                           "The demo switcher is restricted to Super Admins."},
+                status=status.HTTP_403_FORBIDDEN,
+            )
         if not (getattr(settings, "DEBUG", False) or getattr(settings, "DEMO_MODE", False)):
             return Response(
                 {"detail": "Demo Role Switcher is disabled in hardened production mode."},

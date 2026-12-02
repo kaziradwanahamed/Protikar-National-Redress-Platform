@@ -12,7 +12,7 @@ from django.core.files.uploadedfile import SimpleUploadedFile
 from django.test import Client, override_settings
 from django.urls import reverse
 
-from apps.complaints.models import AuditLog, Complaint, TicketAssignment
+from apps.complaints.models import AuditLog, Complaint, ResolutionReport, TicketAssignment
 from apps.organogram.models import RoleLevel
 
 User = get_user_model()
@@ -82,6 +82,23 @@ def test_local_end_to_end_citizen_field_twokey_and_crisis_flow(client, ndc_org_f
         },
     )
     assert resp_fw.status_code == 200
+    complaint.refresh_from_db()
+    # New workflow: field completion holds at RESOLVED_PENDING awaiting admin approval.
+    assert complaint.status == Complaint.ComplaintStatus.RESOLVED_PENDING
+
+    # 2b. Command/Authority approves the completion report -> PENDING_CITIZEN_VERIFY.
+    report = ResolutionReport.objects.filter(complaint=complaint).latest("submitted_at")
+    approver = Client()
+    approver.force_login(
+        User.objects.create_superuser(
+            username="e2e_approver", email="approver@cabinet.gov.bd", password="Demo@2026-TEST"
+        ),
+        backend=MODEL_BACKEND,
+    )
+    resp_approve = approver.post(
+        reverse("portal:htmx-resolution-review", args=[report.report_id]), {"decision": "approve"}
+    )
+    assert resp_approve.status_code == 200
     complaint.refresh_from_db()
     assert complaint.status == Complaint.ComplaintStatus.PENDING_CITIZEN_VERIFY
 

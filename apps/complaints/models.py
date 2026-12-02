@@ -267,6 +267,11 @@ class ResolutionReport(models.Model):
         ACCEPTED = "ACCEPTED", "Accepted by Citizen"
         REJECTED = "REJECTED", "Rejected by Citizen"
 
+    class AdminApprovalStatus(models.TextChoices):
+        PENDING = "PENDING", "Pending Admin/Authority Approval"
+        APPROVED = "APPROVED", "Approved by Admin/Authority"
+        REWORK_REQUESTED = "REWORK_REQUESTED", "Rework Requested"
+
     report_id = models.UUIDField(primary_key=True, default=uuid.uuid4, editable=False)
     complaint = models.ForeignKey(
         Complaint, on_delete=models.CASCADE, related_name="resolution_reports"
@@ -287,6 +292,21 @@ class ResolutionReport(models.Model):
         db_index=True,
     )
     citizen_feedback = models.TextField(blank=True)
+    admin_approval_status = models.CharField(
+        max_length=20,
+        choices=AdminApprovalStatus.choices,
+        default=AdminApprovalStatus.PENDING,
+        db_index=True,
+        help_text="Command/Authority approval gate before the citizen is notified of completion.",
+    )
+    approved_by = models.ForeignKey(
+        "accounts.User",
+        null=True,
+        blank=True,
+        on_delete=models.SET_NULL,
+        related_name="approved_resolution_reports",
+    )
+    approved_at = models.DateTimeField(null=True, blank=True)
     submitted_at = models.DateTimeField(auto_now_add=True, db_index=True)
 
     class Meta:
@@ -537,3 +557,45 @@ class CitizenNotification(models.Model):
 
     def __str__(self) -> str:
         return f"[{self.channel}] {self.title}"
+
+
+def notify_users_multichannel(users, complaint, event_type, title, message):
+    """Notify one or more target users across IN_APP + SMS + EMAIL.
+
+    Records IN_APP and SMS :class:`CitizenNotification` rows (so the alert shows
+    immediately in each user's navbar Notification Bell) and sends an EMAIL via
+    ``django.core.mail.send_mail(..., fail_silently=True)`` to ``user.email``
+    (captured by the console/SMTP backend and ``mail.outbox`` in tests).
+    Returns the list of users actually notified.
+    """
+    from django.conf import settings
+    from django.core.mail import send_mail
+
+    seen: set = set()
+    notified: list = []
+    for user in users or []:
+        if user is None:
+            continue
+        key = getattr(user, "pk", None) or id(user)
+        if key in seen:
+            continue
+        seen.add(key)
+        notified.append(user)
+        CitizenNotification.dispatch_event(
+            complaint=complaint,
+            event_type=event_type,
+            title=title,
+            message=message,
+            user=user,
+            channels=(CitizenNotification.Channel.IN_APP, CitizenNotification.Channel.SMS),
+        )
+        email = (getattr(user, "email", "") or "").strip()
+        if email:
+            send_mail(
+                subject=title[:200],
+                message=message,
+                from_email=getattr(settings, "DEFAULT_FROM_EMAIL", "") or "noreply@protikar.gov.bd",
+                recipient_list=[email],
+                fail_silently=True,
+            )
+    return notified

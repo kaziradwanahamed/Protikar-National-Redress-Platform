@@ -30,6 +30,8 @@ from apps.ai_triage.models import (
     SubTicketDependency,
     TriageRun,
 )
+from apps.ai_triage.services.ai_client import FastAPIAITriageClient
+from apps.ai_triage.services.classifier import HierarchicalMultiLabelClassifier
 from apps.ai_triage.services.deduplicator import SpatialDeduplicationService
 from apps.ai_triage.services.pipeline import AITriageOrchestrator
 from apps.complaints.models import (
@@ -39,6 +41,7 @@ from apps.complaints.models import (
     ComplaintProgressUpdate,
     ResolutionReport,
     TicketAssignment,
+    notify_users_multichannel,
 )
 from apps.disaster.models import CrisisZone, EmergencyCommandDispatch
 from apps.esb.models import AgencyEndpoint, ESBDeliveryLog
@@ -61,6 +64,13 @@ from apps.portal.decorators import (
     require_portal_login,
     require_portal_roles,
 )
+from apps.portal.authority import (
+    AUTHORITY_SCOPES,
+    AUTHORITY_TIER_LABELS,
+    authority_label,
+    jurisdiction_filter,
+)
+from apps.portal.geo_lookup import infer_jurisdiction, ministry_name
 from apps.portal.i18n import get_status_label, get_urgency_label
 from apps.workflow.models import (
     ArbitrationCase,
@@ -530,6 +540,29 @@ def _sanitize_next(request, raw: str) -> str:
     return ""
 
 
+def _structured_location_label(request) -> str:
+    """Readable 'Division › District › Area — Union, Ward N' from the cascading
+    location picker POST fields (empty string when nothing was selected)."""
+    chain = [
+        v for v in (
+            (request.POST.get("division") or "").strip(),
+            (request.POST.get("district") or "").strip(),
+            (request.POST.get("upazila_or_citycorp") or "").strip(),
+        ) if v
+    ]
+    label = " › ".join(chain)
+    extras = []
+    union = (request.POST.get("union_or_zone") or "").strip()
+    if union:
+        extras.append(union)
+    ward = (request.POST.get("ward") or "").strip()
+    if ward:
+        extras.append(f"Ward {ward}")
+    if extras:
+        label = f"{label} — {', '.join(extras)}" if label else ", ".join(extras)
+    return label
+
+
 def _role_demo_cards(request):
     """
     Per-role demo credentials for the 1-click 'Fill Demo Credentials' helper
@@ -579,12 +612,25 @@ def _register_user(request, lang: str):
     identifier = (request.POST.get("identifier") or "").strip()
     password = request.POST.get("password") or ""
 
-    fields = registration_user_fields(role_value, secrets.token_hex(5))
-    if fields is None:
-        return None, _reg_msg(
-            lang, "Please select a valid role to register.",
-            "নিবন্ধনের জন্য একটি বৈধ রোল নির্বাচন করুন।",
-        )
+    if role_value == "AUTHORITY_OFFICER":
+        tier = (request.POST.get("authority_tier") or "").strip()
+        scope = (request.POST.get("authority_scope_code") or "").strip()
+        if tier not in {"MINISTRY", "DISTRICT_DC", "UPAZILA", "UNION", "CITY_CORP"}:
+            return None, _reg_msg(
+                lang, "Please select your authority tier.", "আপনার কর্তৃপক্ষ স্তর নির্বাচন করুন।"
+            )
+        fields = {
+            "account_type": User.AccountType.OFFICER,
+            "authority_tier": tier,
+            "authority_scope_code": scope[:32],
+        }
+    else:
+        fields = registration_user_fields(role_value, secrets.token_hex(5))
+        if fields is None:
+            return None, _reg_msg(
+                lang, "Please select a valid role to register.",
+                "নিবন্ধনের জন্য একটি বৈধ রোল নির্বাচন করুন।",
+            )
     if not name:
         return None, _reg_msg(lang, "Please enter your full name.", "আপনার পূর্ণ নাম লিখুন।")
     if not identifier:
@@ -733,6 +779,169 @@ def logout_view(request):
     return redirect("/login/")
 
 
+def _to_float(value):
+    try:
+        return float(value)
+    except (TypeError, ValueError):
+        return None
+
+
+def _build_ai_suggestion(text_bn, text_en, lat, lon, admin_geo_code):
+    """Call the live Modal AI service when enabled, else fall back to the local
+    keyword classifier; return a normalized bilingual suggestion context."""
+    data = None
+    if bool(getattr(settings, "USE_REMOTE_AI_SERVICE", False)):
+        try:
+            data = FastAPIAITriageClient().analyze(text_bn=text_bn, text_en=text_en, lat=lat, lon=lon)
+        except Exception:  # noqa: BLE001 — never let a suggestion break the page
+            data = None
+
+    if data is not None:
+        preds = data.get("predictions") or []
+        top = preds[0] if preds else {}
+        ministry_code = data.get("primary_ministry_code") or top.get("ministry_code", "")
+        agency_code = data.get("primary_agency_code") or top.get("agency_code", "")
+        category_code = data.get("primary_category_code") or top.get("category_code", "")
+        confidence = float(data.get("confidence", 0.0) or 0.0)
+        urgency = data.get("recommended_urgency_tier") or top.get("urgency_tier", "P3")
+        clarifying = data.get("clarifying_questions") or []
+        admin_geo_code = admin_geo_code or (data.get("geo_ner") or {}).get("bbs_geo_code", "")
+        backend = "modal-ai"
+    else:
+        clf = HierarchicalMultiLabelClassifier().classify(text_bn=text_bn, text_en=text_en)
+        top = clf.predictions[0] if clf.predictions else None
+        ministry_code = top.ministry_code if top else ""
+        agency_code = top.agency_code if top else ""
+        category_code = top.category_code if top else ""
+        confidence = clf.top_confidence
+        urgency = top.urgency_tier if top else "P3"
+        clarifying = clf.clarifying_questions
+        backend = "local-keyword"
+
+    conf_pct = max(0, min(100, int(round(float(confidence) * 100))))
+    juris = infer_jurisdiction(
+        admin_geo_code=admin_geo_code, agency_code=agency_code, category_code=category_code
+    )
+    return {
+        "ministry_code": ministry_code,
+        "ministry_en": ministry_name(ministry_code, "en"),
+        "ministry_bn": ministry_name(ministry_code, "bn"),
+        "agency_code": agency_code,
+        "jurisdiction": juris,
+        "urgency": urgency or "P3",
+        "confidence": conf_pct,
+        "clarifying": list(clarifying)[:2],
+        "low_confidence": conf_pct < 60 or not ministry_code,
+        "backend": backend,
+        "has_result": bool(ministry_code or juris.get("tier")),
+    }
+
+
+@require_portal_roles(PortalRole.CITIZEN, PortalRole.WHISTLEBLOWER)
+@require_POST
+def htmx_ai_suggest(request):
+    """Live AI routing suggestion as the citizen types (debounced, >= 12 chars)."""
+    text_bn = (request.POST.get("raw_text_bn") or "").strip()
+    text_en = (request.POST.get("raw_text_en") or "").strip()
+    if len(text_bn) + len(text_en) < 12:
+        return HttpResponse("")
+    suggestion = _build_ai_suggestion(
+        text_bn,
+        text_en,
+        _to_float(request.POST.get("lat")),
+        _to_float(request.POST.get("lon")),
+        (request.POST.get("admin_geo_code") or "").strip(),
+    )
+    return render(request, "portal/partials/ai_suggestion_card.html", {"s": suggestion})
+
+
+@require_portal_roles(PortalRole.AUTHORITY_OFFICER, PortalRole.SUPER_ADMIN)
+@require_GET
+def authority_dashboard(request):
+    """Jurisdiction-scoped multi-tier oversight dashboard. An Authority Officer sees
+    ONLY complaints in their own tier + scope; Super Admin may filter across all."""
+    user = request.user
+    role = get_portal_role(user)
+    lang = _portal_lang(request)
+    is_super = role == PortalRole.SUPER_ADMIN
+
+    base = Complaint.objects.all()
+    if is_super:
+        active_scope = (request.GET.get("scope") or "").strip()
+        if active_scope in AUTHORITY_SCOPES:
+            base = base.filter(AUTHORITY_SCOPES[active_scope]["q"])
+            header_en, header_bn = AUTHORITY_SCOPES[active_scope]["en"], AUTHORITY_SCOPES[active_scope]["bn"]
+        else:
+            active_scope = ""
+            header_en, header_bn = "All Jurisdictions (Super Admin)", "সকল এখতিয়ার (সুপার অ্যাডমিন)"
+        tier_en, tier_bn = "Super Admin", "সুপার অ্যাডমিন"
+    else:
+        qf = jurisdiction_filter(user)
+        base = base.filter(qf) if qf is not None else base.none()
+        active_scope = getattr(user, "authority_scope_code", "")
+        header_en, header_bn = authority_label(user, "en"), authority_label(user, "bn")
+        tl = AUTHORITY_TIER_LABELS.get(getattr(user, "authority_tier", ""), {"en": "Authority", "bn": "কর্তৃপক্ষ"})
+        tier_en, tier_bn = tl["en"], tl["bn"]
+
+    now = timezone.now()
+    closed_statuses = [
+        Complaint.ComplaintStatus.CLOSED,
+        Complaint.ComplaintStatus.CLOSED_ACCEPTED,
+        Complaint.ComplaintStatus.UNFOUNDED_CLEARED,
+    ]
+    pending_statuses = [
+        Complaint.ComplaintStatus.SUBMITTED, Complaint.ComplaintStatus.ROUTED,
+        Complaint.ComplaintStatus.TRIAGED, Complaint.ComplaintStatus.ASSIGNED,
+        Complaint.ComplaintStatus.IN_PROGRESS, Complaint.ComplaintStatus.TRANSFERRED,
+    ]
+    kpis = {
+        "total": base.count(),
+        "pending": base.filter(status__in=pending_statuses).count(),
+        "sla_overdue": base.filter(sla_deadline_at__lt=now).exclude(status__in=closed_statuses).count(),
+        "pending_verify": base.filter(status=Complaint.ComplaintStatus.PENDING_CITIZEN_VERIFY).count(),
+        "closed": base.filter(status__in=closed_statuses).count(),
+    }
+    urgency_breakdown = [{"tier": t, "count": base.filter(urgency_tier=t).count()} for t in ("P1", "P2", "P3", "P4")]
+    agency_breakdown = list(
+        base.exclude(ai_category_code="")
+        .values("ai_category_code")
+        .annotate(n=Count("complaint_id"))
+        .order_by("-n")[:8]
+    )
+    rows = []
+    for c in base.order_by("-created_at")[:50]:
+        seat = c.assignments.filter(is_active=True).values_list("doptor_seat_id", flat=True).first()
+        rows.append({"c": c, "seat": seat or "—"})
+
+    pending_reports = list(
+        ResolutionReport.objects.filter(
+            admin_approval_status=ResolutionReport.AdminApprovalStatus.PENDING, complaint__in=base
+        ).select_related("complaint").order_by("-submitted_at")[:30]
+    )
+    field_updates = list(
+        ComplaintProgressUpdate.objects.filter(complaint__in=base)
+        .select_related("complaint").order_by("-created_at")[:20]
+    )
+
+    return render(request, "portal/authority_dashboard.html", {
+        "active_nav": "authority",
+        "is_super": is_super,
+        "active_scope": active_scope,
+        "scopes": AUTHORITY_SCOPES,
+        "header_en": header_en,
+        "header_bn": header_bn,
+        "tier_en": tier_en,
+        "tier_bn": tier_bn,
+        "kpis": kpis,
+        "urgency_breakdown": urgency_breakdown,
+        "agency_breakdown": agency_breakdown,
+        "rows": rows,
+        "pending_reports": pending_reports,
+        "field_updates": field_updates,
+        "portal_lang": lang,
+    })
+
+
 @require_portal_roles(PortalRole.CITIZEN)
 @require_GET
 def portal_home(request):
@@ -794,13 +1003,25 @@ def portal_home(request):
     )
 
 
-@require_portal_roles(PortalRole.CITIZEN)
+@require_portal_roles(PortalRole.WHISTLEBLOWER)
+@require_GET
+def whistleblower_view(request):
+    """Dedicated anonymous, Vault-sealed Whistleblower filing & tracking portal."""
+    return render(request, "portal/whistleblower.html", {"active_nav": "whistleblower"})
+
+
+@require_portal_roles(PortalRole.CITIZEN, PortalRole.WHISTLEBLOWER)
 @require_POST
 def htmx_submit_complaint(request):
     """Saves real photo/voice files locally and runs instant synchronous AI triage + PostGIS routing."""
     text_bn = request.POST.get("raw_text_bn", "").strip()
     text_en = request.POST.get("raw_text_en", "").strip()
-    is_anonymous = request.POST.get("is_anonymous") == "on"
+    # Anonymity is enforced strictly by role: the dedicated Whistleblower portal
+    # always files Vault-sealed/anonymous; regular Citizens never do (the
+    # "file anonymously" control is removed from the Citizen portal).
+    is_anonymous = get_portal_role(request.user) == PortalRole.WHISTLEBLOWER
+    admin_geo_code = (request.POST.get("admin_geo_code") or "").strip()[:16]
+    location_label = _structured_location_label(request)
     lat_str = request.POST.get("lat", "").strip()
     lon_str = request.POST.get("lon", "").strip()
 
@@ -825,11 +1046,14 @@ def htmx_submit_complaint(request):
 
     uct_hash = _portal_uct_hash(request)
 
+    base_en = text_en or text_bn or "Voice/Photo citizen submission"
+    raw_en = f"{base_en}\n[Location: {location_label}]" if location_label else base_en
     complaint = Complaint.objects.create(
         citizen_uct_hash=uct_hash,
         is_anonymous=is_anonymous,
         raw_text_bn=text_bn,
-        raw_text_en=text_en or text_bn or "Voice/Photo citizen submission",
+        raw_text_en=raw_en,
+        admin_geo_code=admin_geo_code,
         voice_audio_url=voice_url,
         geo_point=point,
         status=Complaint.ComplaintStatus.SUBMITTED,
@@ -870,7 +1094,7 @@ def htmx_submit_complaint(request):
     )
 
 
-@require_portal_roles(PortalRole.CITIZEN)
+@require_portal_roles(PortalRole.CITIZEN, PortalRole.WHISTLEBLOWER)
 @require_POST
 def htmx_clarify_complaint(request, complaint_id):
     """Appends citizen answers to <60% AI clarifying questions and re-runs triage to finalize routing."""
@@ -898,7 +1122,7 @@ def htmx_clarify_complaint(request, complaint_id):
     )
 
 
-@require_portal_roles(PortalRole.CITIZEN)
+@require_portal_roles(PortalRole.CITIZEN, PortalRole.WHISTLEBLOWER)
 @require_POST
 def htmx_two_key_verdict(request, complaint_id):
     """Interactive Two-Key Citizen Verification Accept/Reject handler writing SHA-256 AuditLog."""
@@ -954,7 +1178,7 @@ def htmx_two_key_verdict(request, complaint_id):
     )
 
 
-@require_portal_roles(PortalRole.CITIZEN)
+@require_portal_roles(PortalRole.CITIZEN, PortalRole.WHISTLEBLOWER)
 @require_GET
 def htmx_track_complaint(request):
     """HTMX live timeline tracker: Parent/Child progress, e-GP milestones, Master Incident count."""
@@ -1311,6 +1535,169 @@ def field_worker_view(request):
     )
 
 
+# ===========================================================================
+# Field Worker -> Command/Authority approval -> Citizen notification workflow
+# ===========================================================================
+def _command_admin_users():
+    """Active COMMAND-tier users (Cabinet arbitrators / DC appellate officers)."""
+    return (
+        User.objects.filter(
+            Q(account_type=User.AccountType.ARBITRATOR) | Q(doptor_role_level=RoleLevel.APPELLATE),
+            is_active=True,
+        )
+        .exclude(authority_tier__gt="")
+        .exclude(is_superuser=True)
+    )
+
+
+def _authority_officers_for_complaint(complaint):
+    """Authority Officers whose jurisdiction scope matches this complaint."""
+    matching = [
+        code
+        for code, sc in AUTHORITY_SCOPES.items()
+        if Complaint.objects.filter(pk=complaint.pk).filter(sc["q"]).exists()
+    ]
+    if not matching:
+        return User.objects.none()
+    return User.objects.filter(
+        authority_scope_code__in=matching, is_active=True
+    ).exclude(authority_tier="")
+
+
+def _find_field_worker_user(seat_id):
+    if not seat_id:
+        return None
+    return User.objects.filter(
+        doptor_seat_id=seat_id, account_type=User.AccountType.OFFICER
+    ).first()
+
+
+def _find_citizen_user(complaint):
+    """Best-effort resolve the Citizen User behind a pseudonymous complaint."""
+    h = complaint.citizen_uct_hash or ""
+    if not h:
+        return None
+    prof = (
+        CitizenProfile.objects.filter(
+            Q(pseudonymous_public_hash=h) | Q(unified_citizen_token=h)
+        )
+        .select_related("user")
+        .first()
+    )
+    if prof:
+        return prof.user
+    for u in User.objects.filter(account_type=User.AccountType.CITIZEN, is_active=True):
+        if hashlib.sha256(f"portal:{u.id}".encode()).hexdigest() == h:
+            return u
+    return None
+
+
+@require_portal_roles(PortalRole.FIELD_WORKER)
+@require_POST
+def htmx_field_progress_update(request):
+    """Field worker interim progress update: records a ComplaintProgressUpdate +
+    AuditLog and alerts Command Admins + the matching Authority Officers."""
+    complaint = get_object_or_404(
+        Complaint, complaint_id=(request.POST.get("complaint_id") or "").strip()
+    )
+    if not field_worker_can_handle(request.user, complaint):
+        return forbidden_response(
+            request, message="Assignment Isolation: this ticket is not assigned to your seat."
+        )
+    message = (request.POST.get("message") or "").strip()
+    if len(message) < 3:
+        return render(
+            request, "portal/partials/action_toast.html",
+            {"ok": False, "message": "Please enter a progress message."},
+        )
+    seat = getattr(request.user, "doptor_seat_id", "") or request.POST.get("submitted_by_seat", "")
+    name = (request.user.get_full_name() or request.user.username) if request.user.is_authenticated else ""
+    ComplaintProgressUpdate.objects.create(
+        complaint=complaint, officer_seat_id=seat, officer_name=name, message=message
+    )
+    AuditLog.objects.create(
+        complaint=complaint,
+        actor_id=str(request.user.id),
+        actor_seat_id=seat,
+        actor_role="FIELD_WORKER",
+        action="FIELD_PROGRESS_UPDATE",
+        payload={"message": message[:240]},
+    )
+    recipients = list(_command_admin_users()) + list(_authority_officers_for_complaint(complaint))
+    notify_users_multichannel(
+        recipients, complaint, CitizenNotification.EventType.PROGRESS_UPDATE,
+        f"Live field update · {complaint.tracking_code}", message,
+    )
+    return render(
+        request, "portal/partials/action_toast.html",
+        {"ok": True, "message": "Progress update sent to Command & Authority Officers."},
+    )
+
+
+@require_portal_roles(PortalRole.COMMAND, PortalRole.AUTHORITY_OFFICER)
+@require_POST
+def htmx_resolution_review(request, report_id):
+    """Command Admin / Authority Officer approve (-> notify Citizen) or request rework
+    (-> notify Field Worker) on a pending field completion report."""
+    report = get_object_or_404(
+        ResolutionReport.objects.select_related("complaint"), report_id=report_id
+    )
+    complaint = report.complaint
+    role = get_portal_role(request.user)
+
+    # Authority Officers may only act on reports inside their own jurisdiction.
+    if role == PortalRole.AUTHORITY_OFFICER:
+        qf = jurisdiction_filter(request.user)
+        if qf is None or not Complaint.objects.filter(pk=complaint.pk).filter(qf).exists():
+            return forbidden_response(request, message="This report is outside your jurisdiction.")
+
+    decision = (request.POST.get("decision") or "").strip().lower()
+    actor_id = str(request.user.id)
+
+    if decision == "approve":
+        report.admin_approval_status = ResolutionReport.AdminApprovalStatus.APPROVED
+        report.approved_by = request.user
+        report.approved_at = timezone.now()
+        report.save(update_fields=["admin_approval_status", "approved_by", "approved_at"])
+        complaint.status = Complaint.ComplaintStatus.PENDING_CITIZEN_VERIFY
+        complaint.save(update_fields=["status", "updated_at"])
+        AuditLog.objects.create(
+            complaint=complaint, actor_id=actor_id, actor_role=role.value,
+            action="FIELD_RESOLUTION_APPROVED", entity_type="ResolutionReport",
+            entity_id=str(report.report_id), payload={"approved_by": request.user.username},
+        )
+        citizen = _find_citizen_user(complaint)
+        notify_users_multichannel(
+            [citizen] if citizen else [], complaint,
+            CitizenNotification.EventType.PENDING_VERIFY,
+            f"Your grievance {complaint.tracking_code} work has been completed and approved!",
+            "The field work on your grievance has been verified and approved. Please open the "
+            "Two-Key verification to confirm completion.",
+        )
+        ok, msg = True, f"Approved — citizen notified for {complaint.tracking_code}."
+    elif decision == "rework":
+        report.admin_approval_status = ResolutionReport.AdminApprovalStatus.REWORK_REQUESTED
+        report.save(update_fields=["admin_approval_status"])
+        complaint.status = Complaint.ComplaintStatus.IN_PROGRESS
+        complaint.save(update_fields=["status", "updated_at"])
+        AuditLog.objects.create(
+            complaint=complaint, actor_id=actor_id, actor_role=role.value,
+            action="FIELD_RESOLUTION_REWORK_REQUESTED", entity_type="ResolutionReport",
+            entity_id=str(report.report_id), payload={"reviewer": request.user.username},
+        )
+        fw = _find_field_worker_user(report.submitted_by_seat)
+        notify_users_multichannel(
+            [fw] if fw else [], complaint, CitizenNotification.EventType.ESCALATED,
+            f"Rework requested · {complaint.tracking_code}",
+            "Your completion report needs rework before citizen verification. Please re-check and resubmit.",
+        )
+        ok, msg = True, f"Rework requested for {complaint.tracking_code}; field worker notified."
+    else:
+        ok, msg = False, "Unknown decision."
+
+    return render(request, "portal/partials/action_toast.html", {"ok": ok, "message": msg})
+
+
 @require_portal_roles(PortalRole.FIELD_WORKER)
 @require_POST
 def htmx_field_submit_resolution(request):
@@ -1342,6 +1729,9 @@ def htmx_field_submit_resolution(request):
         submitted_by_seat = request.POST.get("submitted_by_seat", "SEAT-DPDC-MIRPUR-FW")
     supervisor_seat = request.POST.get("supervisor_signoff_seat", "SEAT-DPDC-MIRPUR-SUP")
     work_summary = request.POST.get("work_summary", "").strip()
+    _loc = _structured_location_label(request)
+    if _loc:
+        work_summary = f"{work_summary}\n[Work location: {_loc}]".strip()
     after_lat = float(request.POST.get("after_lat", "23.8070"))
     after_lon = float(request.POST.get("after_lon", "90.3688"))
 
@@ -1372,11 +1762,37 @@ def htmx_field_submit_resolution(request):
             after_lat=after_lat,
             actor_id=actor_id,
         )
+        # Workflow gate: hold completed work for Command/Authority approval BEFORE the
+        # citizen is notified. Override the engine's PENDING_CITIZEN_VERIFY -> RESOLVED_PENDING.
+        report.admin_approval_status = ResolutionReport.AdminApprovalStatus.PENDING
+        report.save(update_fields=["admin_approval_status"])
+        complaint.status = Complaint.ComplaintStatus.RESOLVED_PENDING
+        complaint.save(update_fields=["status", "updated_at"])
+        AuditLog.objects.create(
+            complaint=complaint, actor_id=actor_id, actor_seat_id=submitted_by_seat,
+            actor_role="FIELD_WORKER", action="FIELD_RESOLUTION_AWAITING_ADMIN_APPROVAL",
+            entity_type="ResolutionReport", entity_id=str(report.report_id),
+            payload={"gps_verified_dist_m": report.gps_verified_dist_m},
+        )
+        # Confirm to the Field Worker (self); alert Command Admins + scoped Authority
+        # Officers. The citizen is NOT notified of completion until an admin approves.
+        if request.user.is_authenticated:
+            notify_users_multichannel(
+                [request.user], complaint, CitizenNotification.EventType.PROGRESS_UPDATE,
+                f"Work completion report submitted for {complaint.tracking_code}",
+                "Your field work completion report was submitted and is awaiting Command/Authority approval.",
+            )
+        reviewers = list(_command_admin_users()) + list(_authority_officers_for_complaint(complaint))
+        notify_users_multichannel(
+            reviewers, complaint, CitizenNotification.EventType.PROGRESS_UPDATE,
+            f"Approval needed: field work completed · {complaint.tracking_code}",
+            "A field worker submitted a completion report. Review and approve to notify the citizen.",
+        )
         ok = True
         msg = (
             f"Resolution submitted for {complaint.tracking_code} "
-            f"(PostGIS distance: {report.gps_verified_dist_m}m <= 100m). "
-            f"Now in PENDING_CITIZEN_VERIFY (72h window)."
+            f"(PostGIS distance: {report.gps_verified_dist_m}m ≤ 100m). "
+            f"Now RESOLVED_PENDING — awaiting Command/Authority approval."
         )
     except (WorkflowTransitionError, WorkflowPermissionError, ValueError) as exc:
         ok = False
@@ -1429,11 +1845,22 @@ def command_center(request):
     ).count()
     apa_score = max(0.0, round(100.0 - (breach_count * 1.5), 1))
 
+    pending_reports = list(
+        ResolutionReport.objects.filter(
+            admin_approval_status=ResolutionReport.AdminApprovalStatus.PENDING
+        ).select_related("complaint").order_by("-submitted_at")[:30]
+    )
+    field_updates = list(
+        ComplaintProgressUpdate.objects.select_related("complaint").order_by("-created_at")[:20]
+    )
+
     return render(
         request,
         "portal/command_center.html",
         {
             "active_nav": "command",
+            "pending_reports": pending_reports,
+            "field_updates": field_updates,
             "arbitration_cases": arbitration_cases,
             "ddcc_items": ddcc_items,
             "active_crises": active_crises,

@@ -1,0 +1,55 @@
+{% load portal_i18n %}
+<section class="bg-surface border border-hairline rounded-xl p-5 space-y-4">
+  <h2 class="text-sm font-semibold text-ink flex items-center gap-1.5">
+    <svg class="w-4 h-4 text-civic" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75"><path d="M9 11l3 3L22 4"/><path d="M21 12v7a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h11"/></svg>
+    {% if portal_lang == 'bn' %}মাঠকর্মীর কাজ অনুমোদন ও লাইভ আপডেট{% else %}Field Work Approvals &amp; Live Field Updates{% endif %}
+  </h2>
+
+  <div class="space-y-2">
+    <h3 class="text-xs font-medium text-ink-secondary">
+      {% if portal_lang == 'bn' %}অনুমোদনের অপেক্ষায় সমাপ্তি প্রতিবেদন{% else %}Pending completion reports{% endif %} ({{ pending_reports|length }})
+    </h3>
+    {% for r in pending_reports %}
+    <div class="p-3 rounded-lg border border-hairline bg-canvas space-y-2">
+      <div class="flex flex-wrap items-start justify-between gap-2 text-xs">
+        <div class="min-w-0">
+          <span class="font-mono font-medium text-ink">{{ r.complaint.tracking_code }}</span>
+          <span class="text-ink-muted"> · {{ r.submitted_by_seat }} · {{ r.submitted_at|date:"M d H:i" }}</span>
+          <p class="text-ink-secondary truncate max-w-md">{{ r.work_summary|truncatechars:90 }}</p>
+        </div>
+        <div class="flex items-center gap-1.5 shrink-0">
+          <form hx-post="{% url 'portal:htmx-resolution-review' r.report_id %}" hx-target="#review-toast-{{ r.report_id }}" hx-swap="innerHTML">
+            {% csrf_token %}<input type="hidden" name="decision" value="approve">
+            <button type="submit" class="px-2.5 py-1 rounded-md bg-civic text-white text-[11px] font-medium hover:bg-civic-hover transition-colors">{% if portal_lang == 'bn' %}অনুমোদন ও নাগরিককে জানান{% else %}Approve &amp; Notify Citizen{% endif %}</button>
+          </form>
+          <form hx-post="{% url 'portal:htmx-resolution-review' r.report_id %}" hx-target="#review-toast-{{ r.report_id }}" hx-swap="innerHTML">
+            {% csrf_token %}<input type="hidden" name="decision" value="rework">
+            <button type="submit" class="px-2.5 py-1 rounded-md border border-crimson/40 text-crimson text-[11px] font-medium hover:bg-crimson hover:text-white transition-colors">{% if portal_lang == 'bn' %}পুনরায় কাজ{% else %}Request Rework{% endif %}</button>
+          </form>
+        </div>
+      </div>
+      <div id="review-toast-{{ r.report_id }}"></div>
+    </div>
+    {% empty %}
+    <p class="text-xs text-ink-muted">{% if portal_lang == 'bn' %}অনুমোদনের অপেক্ষায় কোনো প্রতিবেদন নেই।{% else %}No reports awaiting approval.{% endif %}</p>
+    {% endfor %}
+  </div>
+
+  <div class="space-y-1.5">
+    <h3 class="text-xs font-medium text-ink-secondary">{% if portal_lang == 'bn' %}সাম্প্রতিক লাইভ মাঠ আপডেট{% else %}Recent live field updates{% endif %}</h3>
+    <div class="divide-y divide-hairline">
+      {% for u in field_updates %}
+      <div class="py-1.5 text-xs flex items-start justify-between gap-2">
+        <div class="min-w-0">
+          <span class="font-mono text-ink">{{ u.complaint.tracking_code }}</span>
+          <span class="text-ink-muted"> · {{ u.officer_seat_id }}</span>
+          <p class="text-ink-secondary truncate max-w-md">{{ u.message|truncatechars:90 }}</p>
+        </div>
+        <span class="font-mono text-ink-muted tabular-nums shrink-0">{{ u.created_at|date:"M d H:i" }}</span>
+      </div>
+      {% empty %}
+      <p class="py-1.5 text-xs text-ink-muted">{% if portal_lang == 'bn' %}কোনো মাঠ আপডেট নেই।{% else %}No field updates yet.{% endif %}</p>
+      {% endfor %}
+    </div>
+  </div>
+</section>

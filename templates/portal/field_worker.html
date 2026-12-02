@@ -57,6 +57,9 @@
       </div>
     </div>
 
+    <!-- Cascading Bangladesh Administrative Location Selector (synced with geofence map + Live GPS) -->
+    {% include "portal/partials/bd_location_picker.html" %}
+
     <div class="grid grid-cols-1 sm:grid-cols-2 gap-3">
       <div>
         <label class="block text-xs font-medium text-ink-secondary mb-1.5">Field officer role</label>
@@ -89,6 +92,20 @@
       </div>
       <input type="file" accept="image/*" capture="environment" @change="onAfterPhoto($event)" class="block w-full text-xs text-ink-secondary file:mr-2 file:py-1 file:px-2.5 file:rounded-md file:border file:border-hairline file:text-xs file:bg-surface file:text-ink">
       <p x-show="photoLabel" x-text="photoLabel" class="text-[11px] font-mono text-civic"></p>
+    </div>
+
+    <!-- Interim live progress update: notifies Command Admins + scoped Authority Officers -->
+    <div class="p-3.5 rounded-lg bg-canvas border border-hairline space-y-2">
+      <label class="block text-xs font-medium text-ink-secondary">Send Live Work Progress Update</label>
+      <form hx-post="{% url 'portal:htmx-field-progress-update' %}" hx-target="#progress-toast" hx-swap="innerHTML" class="flex gap-2">
+        {% csrf_token %}
+        <input type="hidden" name="complaint_id" :value="selectedComplaint">
+        <input type="hidden" name="submitted_by_seat" :value="submittedBySeat">
+        <input type="text" name="message" required placeholder="e.g. Excavation started, materials on site, ~50% complete"
+               class="flex-1 rounded-lg border border-hairline bg-surface px-3 py-2 text-sm text-ink">
+        <button type="submit" class="shrink-0 px-3 py-2 rounded-lg bg-civic text-white text-xs font-medium hover:bg-civic-hover transition-colors">Send update</button>
+      </form>
+      <div id="progress-toast" class="text-[11px] font-mono text-civic"></div>
     </div>
 
     <div>
@@ -144,6 +161,7 @@
 
 {% block extra_scripts %}
 <script src="/static/portal/js/field_offline.js"></script>
+<script src="/static/portal/js/bd_admin_geo.js"></script>
 <script>
   const FW_GMAPS_KEY = "{{ GOOGLE_MAPS_API_KEY|escapejs }}";
   let fwAlpine = null;
@@ -187,6 +205,11 @@
         if (!FW_GMAPS_KEY) this.initFallbackLeaflet();
         window.addEventListener("online", async () => { this.online = true; await this.triggerSync(); });
         window.addEventListener("offline", () => { this.online = false; this.refreshSMS(); });
+        window.addEventListener("bdgeo:pan", (e) => this.panMapTo(e.detail.lat, e.detail.lon));
+      },
+      panMapTo(lat, lon) {
+        if (this.gmap) this.gmap.panTo({ lat: Number(lat), lng: Number(lon) });
+        else if (this.lmap) this.lmap.setView([Number(lat), Number(lon)], this.lmap.getZoom());
       },
       recalcDistance() {
         this.distanceMeters = haversineMeters(
@@ -241,6 +264,7 @@
           this.selectedCode = opt.dataset.code || this.selectedCode;
           this.incidentLat = Number(opt.dataset.lat || 23.8069);
           this.incidentLon = Number(opt.dataset.lon || 90.3687);
+          window.dispatchEvent(new CustomEvent("bdgeo:locate", { detail: { lat: this.incidentLat, lon: this.incidentLon } }));
         }
         this.recalcDistance();
         this.refreshSMS();
@@ -259,6 +283,7 @@
             this.gpsLon = p.coords.longitude.toFixed(5);
             this.recalcDistance();
             this.refreshSMS();
+            window.dispatchEvent(new CustomEvent("bdgeo:locate", { detail: { lat: p.coords.latitude, lon: p.coords.longitude } }));
           },
           () => { this.matchIncidentGPS(); },
           { enableHighAccuracy: true, maximumAge: 5000 }
@@ -307,6 +332,10 @@
           fd.append("after_lat", this.gpsLat);
           fd.append("after_lon", this.gpsLon);
           fd.append("photo_url", this.photoUrl);
+          ["admin_geo_code", "division", "district", "upazila_or_citycorp", "union_or_zone", "ward"].forEach(function (n) {
+            var el = document.querySelector('input[name="' + n + '"]');
+            if (el && el.value) fd.append(n, el.value);
+          });
           const fileInp = document.querySelector('input[type="file"]');
           if (fileInp && fileInp.files && fileInp.files[0]) {
             fd.append("after_photo_file", fileInp.files[0]);

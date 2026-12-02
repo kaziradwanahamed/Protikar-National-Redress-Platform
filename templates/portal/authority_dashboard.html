@@ -1,0 +1,132 @@
+{% extends "portal/base.html" %}
+{% load portal_i18n %}
+
+{% block title %}{% if portal_lang == 'bn' %}{{ header_bn }}{% else %}{{ header_en }}{% endif %} · {{ t.brand_title }}{% endblock %}
+
+{% block content %}
+<div x-data="{ q: '', urg: '' }" class="space-y-6">
+
+  <!-- Header: Tier + Jurisdiction -->
+  <section class="flex flex-wrap items-end justify-between gap-4 border-b border-hairline pb-5">
+    <div class="space-y-1.5">
+      <div class="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full bg-civic-tint text-civic text-[11px] font-medium">
+        <span class="w-1.5 h-1.5 rounded-full bg-civic"></span>
+        {% if portal_lang == 'bn' %}{{ tier_bn }}{% else %}{{ tier_en }}{% endif %}
+      </div>
+      <h1 class="text-2xl font-semibold text-ink">{% if portal_lang == 'bn' %}{{ header_bn }}{% else %}{{ header_en }}{% endif %}</h1>
+      <p class="text-sm text-ink-secondary">
+        {% if portal_lang == 'bn' %}আপনার এখতিয়ারভুক্ত অভিযোগের কঠোরভাবে সীমিত তত্ত্বাবধান।{% else %}Oversight of complaints strictly within your jurisdiction.{% endif %}
+      </p>
+    </div>
+    {% if is_super %}
+    <form method="get" class="flex items-center gap-2">
+      <label class="text-xs text-ink-secondary">{% if portal_lang == 'bn' %}এখতিয়ার ফিল্টার{% else %}Filter jurisdiction{% endif %}</label>
+      <select name="scope" onchange="this.form.submit()" class="rounded-lg border border-hairline bg-surface px-3 py-2 text-sm text-ink">
+        <option value="">{% if portal_lang == 'bn' %}সকল এখতিয়ার (৫ স্তর){% else %}All jurisdictions (5 tiers){% endif %}</option>
+        {% for code, sc in scopes.items %}
+        <option value="{{ code }}" {% if code == active_scope %}selected{% endif %}>{% if portal_lang == 'bn' %}{{ sc.bn }}{% else %}{{ sc.en }}{% endif %} · {{ code }}</option>
+        {% endfor %}
+      </select>
+    </form>
+    {% endif %}
+  </section>
+
+  <!-- KPI cards -->
+  <section class="grid grid-cols-2 lg:grid-cols-5 gap-3">
+    <div class="bg-surface border border-hairline rounded-xl p-4">
+      <span class="block text-[11px] text-ink-muted">{% if portal_lang == 'bn' %}মোট অভিযোগ{% else %}Total Complaints{% endif %}</span>
+      <span class="block text-2xl font-semibold text-ink tabular-nums">{{ kpis.total }}</span>
+    </div>
+    <div class="bg-surface border border-hairline rounded-xl p-4">
+      <span class="block text-[11px] text-ink-muted">{% if portal_lang == 'bn' %}চলমান / অপেক্ষমাণ{% else %}Pending / In Progress{% endif %}</span>
+      <span class="block text-2xl font-semibold text-civic tabular-nums">{{ kpis.pending }}</span>
+    </div>
+    <div class="bg-surface border {% if kpis.sla_overdue %}border-crimson/40{% else %}border-hairline{% endif %} rounded-xl p-4">
+      <span class="block text-[11px] text-ink-muted">{% if portal_lang == 'bn' %}এসএলএ অতিক্রান্ত{% else %}SLA Overdue{% endif %}</span>
+      <span class="block text-2xl font-semibold text-crimson tabular-nums">{{ kpis.sla_overdue }}</span>
+    </div>
+    <div class="bg-surface border border-hairline rounded-xl p-4">
+      <span class="block text-[11px] text-ink-muted">{% if portal_lang == 'bn' %}নাগরিক যাচাই অপেক্ষমাণ{% else %}Pending Citizen Verify{% endif %}</span>
+      <span class="block text-2xl font-semibold text-amberwarn tabular-nums">{{ kpis.pending_verify }}</span>
+    </div>
+    <div class="bg-surface border border-hairline rounded-xl p-4">
+      <span class="block text-[11px] text-ink-muted">{% if portal_lang == 'bn' %}নিষ্পত্তি / বন্ধ{% else %}Resolved / Closed{% endif %}</span>
+      <span class="block text-2xl font-semibold text-ink tabular-nums">{{ kpis.closed }}</span>
+    </div>
+  </section>
+
+  <!-- Breakdowns -->
+  <section class="grid grid-cols-1 lg:grid-cols-2 gap-4">
+    <div class="bg-surface border border-hairline rounded-xl p-5">
+      <h2 class="text-sm font-semibold text-ink mb-3">{% if portal_lang == 'bn' %}জরুরিতা অনুযায়ী{% else %}Breakdown by Urgency{% endif %}</h2>
+      <div class="space-y-2">
+        {% for u in urgency_breakdown %}
+        <div class="flex items-center justify-between text-xs">
+          <span class="px-2 py-0.5 rounded-full font-mono {% if u.tier == 'P1' %}bg-crimson-tint text-crimson{% elif u.tier == 'P2' %}bg-amberwarn/20 text-amberwarn{% else %}bg-civic-tint text-civic{% endif %}">{{ u.tier }} · {{ u.tier|urgency_label:portal_lang }}</span>
+          <span class="font-mono tabular-nums text-ink">{{ u.count }}</span>
+        </div>
+        {% endfor %}
+      </div>
+    </div>
+    <div class="bg-surface border border-hairline rounded-xl p-5">
+      <h2 class="text-sm font-semibold text-ink mb-3">{% if portal_lang == 'bn' %}সাব-অফিস / ওয়ার্ড / সংস্থা অনুযায়ী{% else %}By Sub-Office / Ward / Agency{% endif %}</h2>
+      <div class="space-y-2">
+        {% for a in agency_breakdown %}
+        <div class="flex items-center justify-between text-xs">
+          <span class="font-mono text-ink-secondary truncate">{{ a.ai_category_code }}</span>
+          <span class="font-mono tabular-nums text-ink">{{ a.n }}</span>
+        </div>
+        {% empty %}
+        <p class="text-xs text-ink-muted">{% if portal_lang == 'bn' %}কোনো শ্রেণিবদ্ধ অভিযোগ নেই।{% else %}No categorized complaints yet.{% endif %}</p>
+        {% endfor %}
+      </div>
+    </div>
+  </section>
+
+  <!-- Field Work Approvals & Live Field Updates (scoped to this jurisdiction) -->
+  {% include "portal/partials/field_approval_panel.html" %}
+
+  <!-- Filterable & searchable complaints table -->
+  <section class="bg-surface border border-hairline rounded-xl p-5 space-y-3">
+    <div class="flex flex-wrap items-center justify-between gap-2">
+      <h2 class="text-sm font-semibold text-ink">{% if portal_lang == 'bn' %}এখতিয়ারভুক্ত অভিযোগসমূহ{% else %}Complaints in your jurisdiction{% endif %}</h2>
+      <div class="flex items-center gap-2">
+        <input type="text" x-model="q" placeholder="{% if portal_lang == 'bn' %}ট্র্যাকিং কোড / বিবরণ খুঁজুন{% else %}Search tracking code / summary{% endif %}" class="rounded-lg border border-hairline bg-surface px-3 py-1.5 text-xs text-ink w-56">
+        <select x-model="urg" class="rounded-lg border border-hairline bg-surface px-2 py-1.5 text-xs text-ink">
+          <option value="">{% if portal_lang == 'bn' %}সব জরুরিতা{% else %}All urgency{% endif %}</option>
+          <option value="P1">P1</option><option value="P2">P2</option><option value="P3">P3</option><option value="P4">P4</option>
+        </select>
+      </div>
+    </div>
+    <div class="overflow-x-auto">
+      <table class="w-full text-xs">
+        <thead>
+          <tr class="text-left text-ink-muted border-b border-hairline">
+            <th class="py-2 pr-3 font-medium">{% if portal_lang == 'bn' %}ট্র্যাকিং{% else %}Tracking{% endif %}</th>
+            <th class="py-2 pr-3 font-medium">{% if portal_lang == 'bn' %}সারসংক্ষেপ{% else %}Summary{% endif %}</th>
+            <th class="py-2 pr-3 font-medium">{% if portal_lang == 'bn' %}জরুরিতা{% else %}Urgency{% endif %}</th>
+            <th class="py-2 pr-3 font-medium">{% if portal_lang == 'bn' %}স্ট্যাটাস{% else %}Status{% endif %}</th>
+            <th class="py-2 pr-3 font-medium">{% if portal_lang == 'bn' %}আসন{% else %}Assigned seat{% endif %}</th>
+            <th class="py-2 font-medium">SLA</th>
+          </tr>
+        </thead>
+        <tbody class="divide-y divide-hairline">
+          {% for row in rows %}
+          <tr data-urg="{{ row.c.urgency_tier }}" data-search="{{ row.c.tracking_code }} {{ row.c.raw_text_en }} {{ row.seat }}"
+              x-show="(!q || $el.dataset.search.toLowerCase().includes(q.toLowerCase())) && (!urg || urg === $el.dataset.urg)">
+            <td class="py-2 pr-3 font-mono text-ink">{{ row.c.tracking_code }}</td>
+            <td class="py-2 pr-3 text-ink-secondary max-w-sm truncate">{{ row.c.raw_text_en|truncatechars:70 }}</td>
+            <td class="py-2 pr-3"><span class="px-1.5 py-0.5 rounded font-mono {% if row.c.urgency_tier == 'P1' %}bg-crimson-tint text-crimson{% elif row.c.urgency_tier == 'P2' %}bg-amberwarn/20 text-amberwarn{% else %}bg-civic-tint text-civic{% endif %}">{{ row.c.urgency_tier }}</span></td>
+            <td class="py-2 pr-3 text-ink-secondary">{{ row.c.get_status_display }}</td>
+            <td class="py-2 pr-3 font-mono text-ink-muted">{{ row.seat }}</td>
+            <td class="py-2 font-mono text-ink-muted tabular-nums">{% if row.c.sla_deadline_at %}{{ row.c.sla_deadline_at|date:"M d H:i" }}{% else %}—{% endif %}</td>
+          </tr>
+          {% empty %}
+          <tr><td colspan="6" class="py-6 text-center text-ink-muted">{% if portal_lang == 'bn' %}আপনার এখতিয়ারে কোনো অভিযোগ নেই।{% else %}No complaints in your jurisdiction yet.{% endif %}</td></tr>
+          {% endfor %}
+        </tbody>
+      </table>
+    </div>
+  </section>
+</div>
+{% endblock %}

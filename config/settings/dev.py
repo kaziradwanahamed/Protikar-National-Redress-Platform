@@ -4,6 +4,10 @@ DEBUG = True
 DEMO_MODE = True
 ALLOWED_HOSTS = ["*"]
 
+# Email: print to the console so notification emails show in the runserver logs.
+EMAIL_BACKEND = "django.core.mail.backends.console.EmailBackend"
+DEFAULT_FROM_EMAIL = "Protikar <noreply@protikar.gov.bd>"
+
 # Local zero-dependency media storage (no MinIO required for `manage.py runserver`)
 STORAGES = {
     "default": {

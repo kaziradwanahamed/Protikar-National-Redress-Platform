@@ -114,10 +114,12 @@
 
       <nav class="hidden lg:flex items-center gap-1 text-sm">
         {% if nav_permissions.can_access_citizen %}<a href="{% url 'portal:home' %}" class="px-2.5 py-2 rounded-lg transition-colors {% if active_nav == 'citizen' %}bg-civic-tint text-civic font-medium{% else %}text-ink-secondary hover:bg-canvas{% endif %}">{{ t.nav_citizen }}</a>{% endif %}
+        {% if nav_permissions.can_access_whistleblower %}<a href="{% url 'portal:whistleblower' %}" class="px-2.5 py-2 rounded-lg transition-colors {% if active_nav == 'whistleblower' %}bg-civic-tint text-civic font-medium{% else %}text-ink-secondary hover:bg-canvas{% endif %}">{{ t.nav_whistleblower }}</a>{% endif %}
         {% if nav_permissions.can_access_udc %}<a href="{% url 'portal:udc-desk' %}" class="px-2.5 py-2 rounded-lg transition-colors {% if active_nav == 'udc' %}bg-civic-tint text-civic font-medium{% else %}text-ink-secondary hover:bg-canvas{% endif %}">{{ t.nav_udc }}</a>{% endif %}
         {% if nav_permissions.can_access_officer %}<a href="{% url 'portal:officer-workspace' %}" class="px-2.5 py-2 rounded-lg transition-colors {% if active_nav == 'officer' %}bg-civic-tint text-civic font-medium{% else %}text-ink-secondary hover:bg-canvas{% endif %}">{{ t.nav_officer }}</a>{% endif %}
         {% if nav_permissions.can_access_field %}<a href="{% url 'portal:field-worker' %}" class="px-2.5 py-2 rounded-lg transition-colors {% if active_nav == 'field' %}bg-civic-tint text-civic font-medium{% else %}text-ink-secondary hover:bg-canvas{% endif %}">{{ t.nav_field }}</a>{% endif %}
         {% if nav_permissions.can_access_command %}<a href="{% url 'portal:command-center' %}" class="px-2.5 py-2 rounded-lg transition-colors {% if active_nav == 'command' %}bg-civic-tint text-civic font-medium{% else %}text-ink-secondary hover:bg-canvas{% endif %}">{{ t.nav_command }}</a>{% endif %}
+        {% if nav_permissions.can_access_authority %}<a href="{% url 'portal:authority-dashboard' %}" class="px-2.5 py-2 rounded-lg transition-colors {% if active_nav == 'authority' %}bg-civic-tint text-civic font-medium{% else %}text-ink-secondary hover:bg-canvas{% endif %}">{{ nav_permissions.authority_label|default:"Authority" }}</a>{% endif %}
         {% if nav_permissions.can_access_analytics %}<a href="{% url 'portal:analytics' %}" class="px-2.5 py-2 rounded-lg transition-colors {% if active_nav == 'analytics' %}bg-civic-tint text-civic font-medium{% else %}text-ink-secondary hover:bg-canvas{% endif %}">{{ t.nav_analytics }}</a>{% endif %}
       </nav>
 
@@ -187,90 +189,17 @@
     <!-- Compact Mobile Nav -->
     <div class="lg:hidden border-t border-hairline px-4 py-1.5 flex items-center gap-1.5 overflow-x-auto text-xs">
       {% if nav_permissions.can_access_citizen %}<a href="{% url 'portal:home' %}" class="px-2.5 py-1 rounded-md whitespace-nowrap {% if active_nav == 'citizen' %}bg-civic-tint text-civic font-medium{% else %}text-ink-secondary{% endif %}">{{ t.nav_citizen }}</a>{% endif %}
+      {% if nav_permissions.can_access_whistleblower %}<a href="{% url 'portal:whistleblower' %}" class="px-2.5 py-1 rounded-md whitespace-nowrap {% if active_nav == 'whistleblower' %}bg-civic-tint text-civic font-medium{% else %}text-ink-secondary{% endif %}">{{ t.nav_whistleblower }}</a>{% endif %}
       {% if nav_permissions.can_access_udc %}<a href="{% url 'portal:udc-desk' %}" class="px-2.5 py-1 rounded-md whitespace-nowrap {% if active_nav == 'udc' %}bg-civic-tint text-civic font-medium{% else %}text-ink-secondary{% endif %}">{{ t.nav_udc }}</a>{% endif %}
       {% if nav_permissions.can_access_officer %}<a href="{% url 'portal:officer-workspace' %}" class="px-2.5 py-1 rounded-md whitespace-nowrap {% if active_nav == 'officer' %}bg-civic-tint text-civic font-medium{% else %}text-ink-secondary{% endif %}">{{ t.nav_officer }}</a>{% endif %}
       {% if nav_permissions.can_access_field %}<a href="{% url 'portal:field-worker' %}" class="px-2.5 py-1 rounded-md whitespace-nowrap {% if active_nav == 'field' %}bg-civic-tint text-civic font-medium{% else %}text-ink-secondary{% endif %}">{{ t.nav_field }}</a>{% endif %}
       {% if nav_permissions.can_access_command %}<a href="{% url 'portal:command-center' %}" class="px-2.5 py-1 rounded-md whitespace-nowrap {% if active_nav == 'command' %}bg-civic-tint text-civic font-medium{% else %}text-ink-secondary{% endif %}">{{ t.nav_command }}</a>{% endif %}
+      {% if nav_permissions.can_access_authority %}<a href="{% url 'portal:authority-dashboard' %}" class="px-2.5 py-1 rounded-md whitespace-nowrap {% if active_nav == 'authority' %}bg-civic-tint text-civic font-medium{% else %}text-ink-secondary{% endif %}">{{ nav_permissions.authority_label|default:"Authority" }}</a>{% endif %}
       {% if nav_permissions.can_access_analytics %}<a href="{% url 'portal:analytics' %}" class="px-2.5 py-1 rounded-md whitespace-nowrap {% if active_nav == 'analytics' %}bg-civic-tint text-civic font-medium{% else %}text-ink-secondary{% endif %}">{{ t.nav_analytics }}</a>{% endif %}
     </div>
   </header>
 
-  {% if demo_mode %}
-  <div
-    x-data="{
-      collapsed: localStorage.getItem('protikar_demo_bar_collapsed') === '1',
-      moreRoles: false,
-      toggleCollapse() {
-        this.collapsed = !this.collapsed;
-        localStorage.setItem('protikar_demo_bar_collapsed', this.collapsed ? '1' : '0');
-      }
-    }"
-    class="no-print bg-canvas border-b border-hairline"
-  >
-    <div x-show="collapsed" x-cloak class="max-w-[1440px] mx-auto px-6 py-1 flex items-center justify-between text-[11px] text-ink-muted">
-      <span>
-        {{ t.demo_bar_active }}:
-        <strong class="text-ink font-medium">
-          {% if active_demo_role %}{{ active_demo_role.display_label }} ({{ active_demo_role.subtitle }}){% elif request.user.is_authenticated %}{{ request.user.username }}{% else %}{{ t.demo_bar_guest }}{% endif %}
-        </strong>
-      </span>
-      <button type="button" @click="toggleCollapse()" class="text-civic hover:underline font-medium">{{ t.demo_bar_show }}</button>
-    </div>
-
-    <div x-show="!collapsed" class="max-w-[1440px] mx-auto px-6 py-2 flex flex-wrap items-center justify-between gap-2 text-xs">
-      <div class="flex flex-wrap items-center gap-1.5">
-        <span class="inline-flex items-center gap-1.5 text-ink-secondary mr-1">
-          <span class="w-1.5 h-1.5 rounded-full bg-civic"></span>
-          <span class="font-medium text-ink">{{ t.demo_bar_title }}:</span>
-        </span>
-        {% for role in demo_roles %}
-          {% if role.username in "citizen_demo,whistleblower_demo,udc_operator,gro_dncc,field_worker_1,command_admin" %}
-          <form method="post" action="{% url 'accounts:demo-role-switch' %}" class="inline">
-            {% csrf_token %}
-            <input type="hidden" name="username" value="{{ role.username }}">
-            <button type="submit" class="px-2.5 py-1 rounded-md border transition-colors {% if request.user.username == role.username %}border-civic bg-civic text-white font-medium{% else %}border-hairline bg-surface text-ink hover:border-civic{% endif %}">
-              {{ role.display_label }}
-            </button>
-          </form>
-          {% endif %}
-        {% endfor %}
-        <button type="button" @click="moreRoles = !moreRoles" class="px-2 py-1 rounded-md text-ink-muted hover:text-ink transition-colors">
-          <span x-text="moreRoles ? '{{ t.demo_bar_less }}' : '{{ t.demo_bar_more }}'"></span>
-        </button>
-      </div>
-
-      <div class="flex items-center gap-2.5">
-        <span class="inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full bg-surface border border-hairline text-[11px] font-mono text-ink-secondary">
-          <span class="w-1.5 h-1.5 rounded-full {% if request.user.is_authenticated %}bg-civic{% else %}bg-ink-muted{% endif %}"></span>
-          {% if active_demo_role %}
-            {{ active_demo_role.display_label }} · {{ active_demo_role.subtitle }}
-          {% elif request.user.is_authenticated %}
-            {{ request.user.username }}
-          {% else %}
-            {{ t.demo_bar_guest }}
-          {% endif %}
-        </span>
-        <button type="button" @click="toggleCollapse()" class="text-[11px] text-ink-muted hover:text-ink">{{ t.demo_bar_hide }}</button>
-      </div>
-    </div>
-
-    <div x-show="!collapsed && moreRoles" x-cloak class="border-t border-hairline bg-surface">
-      <div class="max-w-[1440px] mx-auto px-6 py-2 flex flex-wrap items-center gap-2 text-xs">
-        {% for role in demo_roles %}
-          {% if role.username not in "citizen_demo,whistleblower_demo,udc_operator,gro_dncc,field_worker_1,command_admin" %}
-          <form method="post" action="{% url 'accounts:demo-role-switch' %}" class="inline">
-            {% csrf_token %}
-            <input type="hidden" name="username" value="{{ role.username }}">
-            <button type="submit" class="px-2.5 py-1 rounded-md border transition-colors {% if request.user.username == role.username %}border-civic bg-civic text-white font-medium{% else %}border-hairline bg-canvas text-ink hover:border-civic{% endif %}">
-              {{ role.display_label }} · <span class="text-ink-muted">{{ role.subtitle }}</span>
-            </button>
-          </form>
-          {% endif %}
-        {% endfor %}
-      </div>
-    </div>
-  </div>
-  {% endif %}
+  {# Demo Role Bar removed: every role change must go through logout + sign-in at /login/. #}
 
   <main class="flex-1 max-w-[1440px] w-full mx-auto px-6 py-8">
     {% block content %}{% endblock %}

@@ -1,0 +1,1487 @@
+{
+ "meta": {
+  "source": "BBS administrative hierarchy (Government of Bangladesh)",
+  "divisions": 8,
+  "districts": 64,
+  "city_corporations": 12,
+  "ward_fallback_range": [
+   1,
+   99
+  ],
+  "note": "Union/Pourashava and Ward are free-text/number fallbacks in the picker so no rural union or ward is ever missing."
+ },
+ "divisions": [
+  {
+   "code": "10",
+   "en": "Barishal",
+   "bn": "বরিশাল",
+   "lat": 22.7,
+   "lon": 90.37,
+   "districts": [
+    {
+     "code": "1004",
+     "en": "Barguna",
+     "bn": "বরগুনা",
+     "lat": 22.095,
+     "lon": 90.112,
+     "upazilas": [
+      {
+       "code": "100400",
+       "en": "Barguna Sadar",
+       "bn": "বরগুনা সদর",
+       "lat": 22.095,
+       "lon": 90.112
+      }
+     ],
+     "city_corps": []
+    },
+    {
+     "code": "1006",
+     "en": "Barishal",
+     "bn": "বরিশাল",
+     "lat": 22.701,
+     "lon": 90.353,
+     "upazilas": [
+      {
+       "code": "100600",
+       "en": "Barishal Sadar",
+       "bn": "বরিশাল সদর",
+       "lat": 22.701,
+       "lon": 90.353
+      }
+     ],
+     "city_corps": [
+      "CC-BCC"
+     ]
+    },
+    {
+     "code": "1009",
+     "en": "Bhola",
+     "bn": "ভোলা",
+     "lat": 22.685,
+     "lon": 90.648,
+     "upazilas": [
+      {
+       "code": "100900",
+       "en": "Bhola Sadar",
+       "bn": "ভোলা সদর",
+       "lat": 22.685,
+       "lon": 90.648
+      }
+     ],
+     "city_corps": []
+    },
+    {
+     "code": "1042",
+     "en": "Jhalokati",
+     "bn": "ঝালকাঠি",
+     "lat": 22.642,
+     "lon": 90.198,
+     "upazilas": [
+      {
+       "code": "104200",
+       "en": "Jhalokati Sadar",
+       "bn": "ঝালকাঠি সদর",
+       "lat": 22.642,
+       "lon": 90.198
+      }
+     ],
+     "city_corps": []
+    },
+    {
+     "code": "1078",
+     "en": "Patuakhali",
+     "bn": "পটুয়াখালী",
+     "lat": 22.359,
+     "lon": 90.329,
+     "upazilas": [
+      {
+       "code": "107800",
+       "en": "Patuakhali Sadar",
+       "bn": "পটুয়াখালী সদর",
+       "lat": 22.359,
+       "lon": 90.329
+      }
+     ],
+     "city_corps": []
+    },
+    {
+     "code": "1079",
+     "en": "Pirojpur",
+     "bn": "পিরোজপুর",
+     "lat": 22.58,
+     "lon": 89.972,
+     "upazilas": [
+      {
+       "code": "107900",
+       "en": "Pirojpur Sadar",
+       "bn": "পিরোজপুর সদর",
+       "lat": 22.58,
+       "lon": 89.972
+      }
+     ],
+     "city_corps": []
+    }
+   ]
+  },
+  {
+   "code": "20",
+   "en": "Chattogram",
+   "bn": "চট্টগ্রাম",
+   "lat": 22.7,
+   "lon": 91.6,
+   "districts": [
+    {
+     "code": "2003",
+     "en": "Bandarban",
+     "bn": "বান্দরবান",
+     "lat": 22.195,
+     "lon": 92.218,
+     "upazilas": [
+      {
+       "code": "200300",
+       "en": "Bandarban Sadar",
+       "bn": "বান্দরবান সদর",
+       "lat": 22.195,
+       "lon": 92.218
+      }
+     ],
+     "city_corps": []
+    },
+    {
+     "code": "2012",
+     "en": "Brahmanbaria",
+     "bn": "ব্রাহ্মণবাড়িয়া",
+     "lat": 23.957,
+     "lon": 91.111,
+     "upazilas": [
+      {
+       "code": "201200",
+       "en": "Brahmanbaria Sadar",
+       "bn": "ব্রাহ্মণবাড়িয়া সদর",
+       "lat": 23.957,
+       "lon": 91.111
+      }
+     ],
+     "city_corps": []
+    },
+    {
+     "code": "2013",
+     "en": "Chandpur",
+     "bn": "চাঁদপুর",
+     "lat": 23.233,
+     "lon": 90.671,
+     "upazilas": [
+      {
+       "code": "201300",
+       "en": "Chandpur Sadar",
+       "bn": "চাঁদপুর সদর",
+       "lat": 23.233,
+       "lon": 90.671
+      }
+     ],
+     "city_corps": []
+    },
+    {
+     "code": "2015",
+     "en": "Chattogram",
+     "bn": "চট্টগ্রাম",
+     "lat": 22.335,
+     "lon": 91.834,
+     "upazilas": [
+      {
+       "code": "201500",
+       "en": "Chattogram Sadar",
+       "bn": "চট্টগ্রাম সদর",
+       "lat": 22.335,
+       "lon": 91.834
+      },
+      {
+       "code": "201551",
+       "en": "Sitakunda",
+       "bn": "সীতাকুণ্ড",
+       "lat": 22.616,
+       "lon": 91.66
+      },
+      {
+       "code": "201537",
+       "en": "Patiya",
+       "bn": "পটিয়া",
+       "lat": 22.296,
+       "lon": 91.979
+      },
+      {
+       "code": "201529",
+       "en": "Hathazari",
+       "bn": "হাটহাজারী",
+       "lat": 22.504,
+       "lon": 91.808
+      }
+     ],
+     "city_corps": [
+      "CC-CCC"
+     ]
+    },
+    {
+     "code": "2022",
+     "en": "Cox's Bazar",
+     "bn": "কক্সবাজার",
+     "lat": 21.439,
+     "lon": 92.006,
+     "upazilas": [
+      {
+       "code": "202200",
+       "en": "Cox's Bazar Sadar",
+       "bn": "কক্সবাজার সদর",
+       "lat": 21.439,
+       "lon": 92.006
+      }
+     ],
+     "city_corps": []
+    },
+    {
+     "code": "2019",
+     "en": "Cumilla",
+     "bn": "কুমিল্লা",
+     "lat": 23.457,
+     "lon": 91.181,
+     "upazilas": [
+      {
+       "code": "201900",
+       "en": "Cumilla Sadar",
+       "bn": "কুমিল্লা সদর",
+       "lat": 23.457,
+       "lon": 91.181
+      },
+      {
+       "code": "201991",
+       "en": "Laksam",
+       "bn": "লাকসাম",
+       "lat": 23.246,
+       "lon": 91.13
+      },
+      {
+       "code": "201925",
+       "en": "Chauddagram",
+       "bn": "চৌদ্দগ্রাম",
+       "lat": 23.218,
+       "lon": 91.311
+      }
+     ],
+     "city_corps": [
+      "CC-CuCC"
+     ]
+    },
+    {
+     "code": "2030",
+     "en": "Feni",
+     "bn": "ফেনী",
+     "lat": 23.014,
+     "lon": 91.397,
+     "upazilas": [
+      {
+       "code": "203000",
+       "en": "Feni Sadar",
+       "bn": "ফেনী সদর",
+       "lat": 23.014,
+       "lon": 91.397
+      }
+     ],
+     "city_corps": []
+    },
+    {
+     "code": "2046",
+     "en": "Khagrachhari",
+     "bn": "খাগড়াছড়ি",
+     "lat": 23.119,
+     "lon": 91.984,
+     "upazilas": [
+      {
+       "code": "204600",
+       "en": "Khagrachhari Sadar",
+       "bn": "খাগড়াছড়ি সদর",
+       "lat": 23.119,
+       "lon": 91.984
+      }
+     ],
+     "city_corps": []
+    },
+    {
+     "code": "2051",
+     "en": "Lakshmipur",
+     "bn": "লক্ষ্মীপুর",
+     "lat": 22.942,
+     "lon": 90.841,
+     "upazilas": [
+      {
+       "code": "205100",
+       "en": "Lakshmipur Sadar",
+       "bn": "লক্ষ্মীপুর সদর",
+       "lat": 22.942,
+       "lon": 90.841
+      }
+     ],
+     "city_corps": []
+    },
+    {
+     "code": "2075",
+     "en": "Noakhali",
+     "bn": "নোয়াখালী",
+     "lat": 22.869,
+     "lon": 91.099,
+     "upazilas": [
+      {
+       "code": "207500",
+       "en": "Noakhali Sadar",
+       "bn": "নোয়াখালী সদর",
+       "lat": 22.869,
+       "lon": 91.099
+      }
+     ],
+     "city_corps": []
+    },
+    {
+     "code": "2084",
+     "en": "Rangamati",
+     "bn": "রাঙ্গামাটি",
+     "lat": 22.654,
+     "lon": 92.174,
+     "upazilas": [
+      {
+       "code": "208400",
+       "en": "Rangamati Sadar",
+       "bn": "রাঙ্গামাটি সদর",
+       "lat": 22.654,
+       "lon": 92.174
+      }
+     ],
+     "city_corps": []
+    }
+   ]
+  },
+  {
+   "code": "30",
+   "en": "Dhaka",
+   "bn": "ঢাকা",
+   "lat": 23.78,
+   "lon": 90.4,
+   "districts": [
+    {
+     "code": "3026",
+     "en": "Dhaka",
+     "bn": "ঢাকা",
+     "lat": 23.81,
+     "lon": 90.412,
+     "upazilas": [
+      {
+       "code": "302600",
+       "en": "Dhaka Sadar",
+       "bn": "ঢাকা সদর",
+       "lat": 23.81,
+       "lon": 90.412
+      },
+      {
+       "code": "302672",
+       "en": "Savar",
+       "bn": "সাভার",
+       "lat": 23.858,
+       "lon": 90.267
+      },
+      {
+       "code": "302674",
+       "en": "Dhamrai",
+       "bn": "ধামরাই",
+       "lat": 23.912,
+       "lon": 90.213
+      },
+      {
+       "code": "302647",
+       "en": "Keraniganj",
+       "bn": "কেরানীগঞ্জ",
+       "lat": 23.702,
+       "lon": 90.368
+      },
+      {
+       "code": "302663",
+       "en": "Nawabganj",
+       "bn": "নবাবগঞ্জ",
+       "lat": 23.657,
+       "lon": 90.149
+      }
+     ],
+     "city_corps": [
+      "CC-DNCC",
+      "CC-DSCC"
+     ]
+    },
+    {
+     "code": "3029",
+     "en": "Faridpur",
+     "bn": "ফরিদপুর",
+     "lat": 23.607,
+     "lon": 89.842,
+     "upazilas": [
+      {
+       "code": "302900",
+       "en": "Faridpur Sadar",
+       "bn": "ফরিদপুর সদর",
+       "lat": 23.607,
+       "lon": 89.842
+      }
+     ],
+     "city_corps": []
+    },
+    {
+     "code": "3033",
+     "en": "Gazipur",
+     "bn": "গাজীপুর",
+     "lat": 23.999,
+     "lon": 90.42,
+     "upazilas": [
+      {
+       "code": "303300",
+       "en": "Gazipur Sadar",
+       "bn": "গাজীপুর সদর",
+       "lat": 23.999,
+       "lon": 90.42
+      },
+      {
+       "code": "303345",
+       "en": "Kaliakair",
+       "bn": "কালিয়াকৈর",
+       "lat": 24.068,
+       "lon": 90.218
+      },
+      {
+       "code": "303315",
+       "en": "Kaliganj",
+       "bn": "কালীগঞ্জ",
+       "lat": 23.9261,
+       "lon": 90.5686,
+       "unions": [
+        "Kaliganj Pourashava",
+        "Tumlia",
+        "Moktarpur",
+        "Nagori",
+        "Baktarpur",
+        "Jangalia",
+        "Bahadurshadi",
+        "Jamalpur"
+       ]
+      },
+      {
+       "code": "303343",
+       "en": "Kapasia",
+       "bn": "কাপাসিয়া",
+       "lat": 24.1014,
+       "lon": 90.5675
+      },
+      {
+       "code": "303386",
+       "en": "Sreepur",
+       "bn": "শ্রীপুর",
+       "lat": 24.198,
+       "lon": 90.479
+      }
+     ],
+     "city_corps": [
+      "CC-GCC"
+     ]
+    },
+    {
+     "code": "3035",
+     "en": "Gopalganj",
+     "bn": "গোপালগঞ্জ",
+     "lat": 23.013,
+     "lon": 89.826,
+     "upazilas": [
+      {
+       "code": "303500",
+       "en": "Gopalganj Sadar",
+       "bn": "গোপালগঞ্জ সদর",
+       "lat": 23.013,
+       "lon": 89.826
+      }
+     ],
+     "city_corps": []
+    },
+    {
+     "code": "3048",
+     "en": "Kishoreganj",
+     "bn": "কিশোরগঞ্জ",
+     "lat": 24.444,
+     "lon": 90.776,
+     "upazilas": [
+      {
+       "code": "304800",
+       "en": "Kishoreganj Sadar",
+       "bn": "কিশোরগঞ্জ সদর",
+       "lat": 24.444,
+       "lon": 90.776
+      }
+     ],
+     "city_corps": []
+    },
+    {
+     "code": "3054",
+     "en": "Madaripur",
+     "bn": "মাদারীপুর",
+     "lat": 23.164,
+     "lon": 90.189,
+     "upazilas": [
+      {
+       "code": "305400",
+       "en": "Madaripur Sadar",
+       "bn": "মাদারীপুর সদর",
+       "lat": 23.164,
+       "lon": 90.189
+      }
+     ],
+     "city_corps": []
+    },
+    {
+     "code": "3056",
+     "en": "Manikganj",
+     "bn": "মানিকগঞ্জ",
+     "lat": 23.861,
+     "lon": 90.003,
+     "upazilas": [
+      {
+       "code": "305600",
+       "en": "Manikganj Sadar",
+       "bn": "মানিকগঞ্জ সদর",
+       "lat": 23.861,
+       "lon": 90.003
+      }
+     ],
+     "city_corps": []
+    },
+    {
+     "code": "3059",
+     "en": "Munshiganj",
+     "bn": "মুন্সিগঞ্জ",
+     "lat": 23.542,
+     "lon": 90.53,
+     "upazilas": [
+      {
+       "code": "305900",
+       "en": "Munshiganj Sadar",
+       "bn": "মুন্সিগঞ্জ সদর",
+       "lat": 23.542,
+       "lon": 90.53
+      }
+     ],
+     "city_corps": []
+    },
+    {
+     "code": "3067",
+     "en": "Narayanganj",
+     "bn": "নারায়ণগঞ্জ",
+     "lat": 23.624,
+     "lon": 90.5,
+     "upazilas": [
+      {
+       "code": "306700",
+       "en": "Narayanganj Sadar",
+       "bn": "নারায়ণগঞ্জ সদর",
+       "lat": 23.624,
+       "lon": 90.5
+      },
+      {
+       "code": "306768",
+       "en": "Rupganj",
+       "bn": "রূপগঞ্জ",
+       "lat": 23.76,
+       "lon": 90.53
+      },
+      {
+       "code": "306707",
+       "en": "Araihazar",
+       "bn": "আড়াইহাজার",
+       "lat": 23.783,
+       "lon": 90.653
+      },
+      {
+       "code": "306794",
+       "en": "Sonargaon",
+       "bn": "সোনারগাঁও",
+       "lat": 23.648,
+       "lon": 90.605
+      }
+     ],
+     "city_corps": [
+      "CC-NCC"
+     ]
+    },
+    {
+     "code": "3068",
+     "en": "Narsingdi",
+     "bn": "নরসিংদী",
+     "lat": 23.92,
+     "lon": 90.718,
+     "upazilas": [
+      {
+       "code": "306800",
+       "en": "Narsingdi Sadar",
+       "bn": "নরসিংদী সদর",
+       "lat": 23.92,
+       "lon": 90.718
+      }
+     ],
+     "city_corps": []
+    },
+    {
+     "code": "3082",
+     "en": "Rajbari",
+     "bn": "রাজবাড়ী",
+     "lat": 23.757,
+     "lon": 89.645,
+     "upazilas": [
+      {
+       "code": "308200",
+       "en": "Rajbari Sadar",
+       "bn": "রাজবাড়ী সদর",
+       "lat": 23.757,
+       "lon": 89.645
+      }
+     ],
+     "city_corps": []
+    },
+    {
+     "code": "3086",
+     "en": "Shariatpur",
+     "bn": "শরীয়তপুর",
+     "lat": 23.207,
+     "lon": 90.349,
+     "upazilas": [
+      {
+       "code": "308600",
+       "en": "Shariatpur Sadar",
+       "bn": "শরীয়তপুর সদর",
+       "lat": 23.207,
+       "lon": 90.349
+      }
+     ],
+     "city_corps": []
+    },
+    {
+     "code": "3093",
+     "en": "Tangail",
+     "bn": "টাঙ্গাইল",
+     "lat": 24.251,
+     "lon": 89.918,
+     "upazilas": [
+      {
+       "code": "309300",
+       "en": "Tangail Sadar",
+       "bn": "টাঙ্গাইল সদর",
+       "lat": 24.251,
+       "lon": 89.918
+      }
+     ],
+     "city_corps": []
+    }
+   ]
+  },
+  {
+   "code": "40",
+   "en": "Khulna",
+   "bn": "খুলনা",
+   "lat": 22.85,
+   "lon": 89.54,
+   "districts": [
+    {
+     "code": "4001",
+     "en": "Bagerhat",
+     "bn": "বাগেরহাট",
+     "lat": 22.651,
+     "lon": 89.786,
+     "upazilas": [
+      {
+       "code": "400100",
+       "en": "Bagerhat Sadar",
+       "bn": "বাগেরহাট সদর",
+       "lat": 22.651,
+       "lon": 89.786
+      }
+     ],
+     "city_corps": []
+    },
+    {
+     "code": "4018",
+     "en": "Chuadanga",
+     "bn": "চুয়াডাঙ্গা",
+     "lat": 23.64,
+     "lon": 88.841,
+     "upazilas": [
+      {
+       "code": "401800",
+       "en": "Chuadanga Sadar",
+       "bn": "চুয়াডাঙ্গা সদর",
+       "lat": 23.64,
+       "lon": 88.841
+      }
+     ],
+     "city_corps": []
+    },
+    {
+     "code": "4041",
+     "en": "Jashore",
+     "bn": "যশোর",
+     "lat": 23.166,
+     "lon": 89.209,
+     "upazilas": [
+      {
+       "code": "404100",
+       "en": "Jashore Sadar",
+       "bn": "যশোর সদর",
+       "lat": 23.166,
+       "lon": 89.209
+      }
+     ],
+     "city_corps": []
+    },
+    {
+     "code": "4044",
+     "en": "Jhenaidah",
+     "bn": "ঝিনাইদহ",
+     "lat": 23.545,
+     "lon": 89.153,
+     "upazilas": [
+      {
+       "code": "404400",
+       "en": "Jhenaidah Sadar",
+       "bn": "ঝিনাইদহ সদর",
+       "lat": 23.545,
+       "lon": 89.153
+      }
+     ],
+     "city_corps": []
+    },
+    {
+     "code": "4047",
+     "en": "Khulna",
+     "bn": "খুলনা",
+     "lat": 22.846,
+     "lon": 89.54,
+     "upazilas": [
+      {
+       "code": "404700",
+       "en": "Khulna Sadar",
+       "bn": "খুলনা সদর",
+       "lat": 22.846,
+       "lon": 89.54
+      },
+      {
+       "code": "404722",
+       "en": "Dumuria",
+       "bn": "ডুমুরিয়া",
+       "lat": 22.826,
+       "lon": 89.398
+      },
+      {
+       "code": "404743",
+       "en": "Phultala",
+       "bn": "ফুলতলা",
+       "lat": 22.957,
+       "lon": 89.503
+      }
+     ],
+     "city_corps": [
+      "CC-KCC"
+     ]
+    },
+    {
+     "code": "4050",
+     "en": "Kushtia",
+     "bn": "কুষ্টিয়া",
+     "lat": 23.901,
+     "lon": 89.12,
+     "upazilas": [
+      {
+       "code": "405000",
+       "en": "Kushtia Sadar",
+       "bn": "কুষ্টিয়া সদর",
+       "lat": 23.901,
+       "lon": 89.12
+      }
+     ],
+     "city_corps": []
+    },
+    {
+     "code": "4055",
+     "en": "Magura",
+     "bn": "মাগুরা",
+     "lat": 23.487,
+     "lon": 89.42,
+     "upazilas": [
+      {
+       "code": "405500",
+       "en": "Magura Sadar",
+       "bn": "মাগুরা সদর",
+       "lat": 23.487,
+       "lon": 89.42
+      }
+     ],
+     "city_corps": []
+    },
+    {
+     "code": "4057",
+     "en": "Meherpur",
+     "bn": "মেহেরপুর",
+     "lat": 23.762,
+     "lon": 88.632,
+     "upazilas": [
+      {
+       "code": "405700",
+       "en": "Meherpur Sadar",
+       "bn": "মেহেরপুর সদর",
+       "lat": 23.762,
+       "lon": 88.632
+      }
+     ],
+     "city_corps": []
+    },
+    {
+     "code": "4065",
+     "en": "Narail",
+     "bn": "নড়াইল",
+     "lat": 23.172,
+     "lon": 89.513,
+     "upazilas": [
+      {
+       "code": "406500",
+       "en": "Narail Sadar",
+       "bn": "নড়াইল সদর",
+       "lat": 23.172,
+       "lon": 89.513
+      }
+     ],
+     "city_corps": []
+    },
+    {
+     "code": "4087",
+     "en": "Satkhira",
+     "bn": "সাতক্ষীরা",
+     "lat": 22.718,
+     "lon": 89.071,
+     "upazilas": [
+      {
+       "code": "408700",
+       "en": "Satkhira Sadar",
+       "bn": "সাতক্ষীরা সদর",
+       "lat": 22.718,
+       "lon": 89.071
+      }
+     ],
+     "city_corps": []
+    }
+   ]
+  },
+  {
+   "code": "45",
+   "en": "Mymensingh",
+   "bn": "ময়মনসিংহ",
+   "lat": 24.75,
+   "lon": 90.4,
+   "districts": [
+    {
+     "code": "4539",
+     "en": "Jamalpur",
+     "bn": "জামালপুর",
+     "lat": 24.937,
+     "lon": 89.937,
+     "upazilas": [
+      {
+       "code": "453900",
+       "en": "Jamalpur Sadar",
+       "bn": "জামালপুর সদর",
+       "lat": 24.937,
+       "lon": 89.937
+      }
+     ],
+     "city_corps": []
+    },
+    {
+     "code": "4561",
+     "en": "Mymensingh",
+     "bn": "ময়মনসিংহ",
+     "lat": 24.747,
+     "lon": 90.407,
+     "upazilas": [
+      {
+       "code": "456100",
+       "en": "Mymensingh Sadar",
+       "bn": "ময়মনসিংহ সদর",
+       "lat": 24.747,
+       "lon": 90.407
+      }
+     ],
+     "city_corps": [
+      "CC-MCC"
+     ]
+    },
+    {
+     "code": "4572",
+     "en": "Netrokona",
+     "bn": "নেত্রকোণা",
+     "lat": 24.871,
+     "lon": 90.727,
+     "upazilas": [
+      {
+       "code": "457200",
+       "en": "Netrokona Sadar",
+       "bn": "নেত্রকোণা সদর",
+       "lat": 24.871,
+       "lon": 90.727
+      }
+     ],
+     "city_corps": []
+    },
+    {
+     "code": "4589",
+     "en": "Sherpur",
+     "bn": "শেরপুর",
+     "lat": 25.02,
+     "lon": 90.018,
+     "upazilas": [
+      {
+       "code": "458900",
+       "en": "Sherpur Sadar",
+       "bn": "শেরপুর সদর",
+       "lat": 25.02,
+       "lon": 90.018
+      }
+     ],
+     "city_corps": []
+    }
+   ]
+  },
+  {
+   "code": "50",
+   "en": "Rajshahi",
+   "bn": "রাজশাহী",
+   "lat": 24.37,
+   "lon": 88.6,
+   "districts": [
+    {
+     "code": "5010",
+     "en": "Bogura",
+     "bn": "বগুড়া",
+     "lat": 24.846,
+     "lon": 89.377,
+     "upazilas": [
+      {
+       "code": "501000",
+       "en": "Bogura Sadar",
+       "bn": "বগুড়া সদর",
+       "lat": 24.846,
+       "lon": 89.377
+      }
+     ],
+     "city_corps": []
+    },
+    {
+     "code": "5038",
+     "en": "Joypurhat",
+     "bn": "জয়পুরহাট",
+     "lat": 25.094,
+     "lon": 89.028,
+     "upazilas": [
+      {
+       "code": "503800",
+       "en": "Joypurhat Sadar",
+       "bn": "জয়পুরহাট সদর",
+       "lat": 25.094,
+       "lon": 89.028
+      }
+     ],
+     "city_corps": []
+    },
+    {
+     "code": "5064",
+     "en": "Naogaon",
+     "bn": "নওগাঁ",
+     "lat": 24.913,
+     "lon": 88.753,
+     "upazilas": [
+      {
+       "code": "506400",
+       "en": "Naogaon Sadar",
+       "bn": "নওগাঁ সদর",
+       "lat": 24.913,
+       "lon": 88.753
+      }
+     ],
+     "city_corps": []
+    },
+    {
+     "code": "5069",
+     "en": "Natore",
+     "bn": "নাটোর",
+     "lat": 24.42,
+     "lon": 89.0,
+     "upazilas": [
+      {
+       "code": "506900",
+       "en": "Natore Sadar",
+       "bn": "নাটোর সদর",
+       "lat": 24.42,
+       "lon": 89.0
+      }
+     ],
+     "city_corps": []
+    },
+    {
+     "code": "5070",
+     "en": "Chapai Nawabganj",
+     "bn": "চাঁপাইনবাবগঞ্জ",
+     "lat": 24.597,
+     "lon": 88.277,
+     "upazilas": [
+      {
+       "code": "507000",
+       "en": "Chapai Nawabganj Sadar",
+       "bn": "চাঁপাইনবাবগঞ্জ সদর",
+       "lat": 24.597,
+       "lon": 88.277
+      }
+     ],
+     "city_corps": []
+    },
+    {
+     "code": "5076",
+     "en": "Pabna",
+     "bn": "পাবনা",
+     "lat": 24.006,
+     "lon": 89.237,
+     "upazilas": [
+      {
+       "code": "507600",
+       "en": "Pabna Sadar",
+       "bn": "পাবনা সদর",
+       "lat": 24.006,
+       "lon": 89.237
+      }
+     ],
+     "city_corps": []
+    },
+    {
+     "code": "5081",
+     "en": "Rajshahi",
+     "bn": "রাজশাহী",
+     "lat": 24.374,
+     "lon": 88.604,
+     "upazilas": [
+      {
+       "code": "508100",
+       "en": "Rajshahi Sadar",
+       "bn": "রাজশাহী সদর",
+       "lat": 24.374,
+       "lon": 88.604
+      },
+      {
+       "code": "508194",
+       "en": "Paba",
+       "bn": "পবা",
+       "lat": 24.454,
+       "lon": 88.636
+      },
+      {
+       "code": "508131",
+       "en": "Godagari",
+       "bn": "গোদাগাড়ী",
+       "lat": 24.465,
+       "lon": 88.329
+      }
+     ],
+     "city_corps": [
+      "CC-RCC"
+     ]
+    },
+    {
+     "code": "5088",
+     "en": "Sirajganj",
+     "bn": "সিরাজগঞ্জ",
+     "lat": 24.454,
+     "lon": 89.712,
+     "upazilas": [
+      {
+       "code": "508800",
+       "en": "Sirajganj Sadar",
+       "bn": "সিরাজগঞ্জ সদর",
+       "lat": 24.454,
+       "lon": 89.712
+      }
+     ],
+     "city_corps": []
+    }
+   ]
+  },
+  {
+   "code": "55",
+   "en": "Rangpur",
+   "bn": "রংপুর",
+   "lat": 25.75,
+   "lon": 89.25,
+   "districts": [
+    {
+     "code": "5527",
+     "en": "Dinajpur",
+     "bn": "দিনাজপুর",
+     "lat": 25.627,
+     "lon": 88.638,
+     "upazilas": [
+      {
+       "code": "552700",
+       "en": "Dinajpur Sadar",
+       "bn": "দিনাজপুর সদর",
+       "lat": 25.627,
+       "lon": 88.638
+      }
+     ],
+     "city_corps": []
+    },
+    {
+     "code": "5532",
+     "en": "Gaibandha",
+     "bn": "গাইবান্ধা",
+     "lat": 25.329,
+     "lon": 89.543,
+     "upazilas": [
+      {
+       "code": "553200",
+       "en": "Gaibandha Sadar",
+       "bn": "গাইবান্ধা সদর",
+       "lat": 25.329,
+       "lon": 89.543
+      }
+     ],
+     "city_corps": []
+    },
+    {
+     "code": "5549",
+     "en": "Kurigram",
+     "bn": "কুড়িগ্রাম",
+     "lat": 25.805,
+     "lon": 89.636,
+     "upazilas": [
+      {
+       "code": "554900",
+       "en": "Kurigram Sadar",
+       "bn": "কুড়িগ্রাম সদর",
+       "lat": 25.805,
+       "lon": 89.636
+      }
+     ],
+     "city_corps": []
+    },
+    {
+     "code": "5552",
+     "en": "Lalmonirhat",
+     "bn": "লালমনিরহাট",
+     "lat": 25.918,
+     "lon": 89.45,
+     "upazilas": [
+      {
+       "code": "555200",
+       "en": "Lalmonirhat Sadar",
+       "bn": "লালমনিরহাট সদর",
+       "lat": 25.918,
+       "lon": 89.45
+      }
+     ],
+     "city_corps": []
+    },
+    {
+     "code": "5573",
+     "en": "Nilphamari",
+     "bn": "নীলফামারী",
+     "lat": 25.931,
+     "lon": 88.856,
+     "upazilas": [
+      {
+       "code": "557300",
+       "en": "Nilphamari Sadar",
+       "bn": "নীলফামারী সদর",
+       "lat": 25.931,
+       "lon": 88.856
+      }
+     ],
+     "city_corps": []
+    },
+    {
+     "code": "5577",
+     "en": "Panchagarh",
+     "bn": "পঞ্চগড়",
+     "lat": 26.341,
+     "lon": 88.554,
+     "upazilas": [
+      {
+       "code": "557700",
+       "en": "Panchagarh Sadar",
+       "bn": "পঞ্চগড় সদর",
+       "lat": 26.341,
+       "lon": 88.554
+      }
+     ],
+     "city_corps": []
+    },
+    {
+     "code": "5585",
+     "en": "Rangpur",
+     "bn": "রংপুর",
+     "lat": 25.746,
+     "lon": 89.252,
+     "upazilas": [
+      {
+       "code": "558500",
+       "en": "Rangpur Sadar",
+       "bn": "রংপুর সদর",
+       "lat": 25.746,
+       "lon": 89.252
+      }
+     ],
+     "city_corps": [
+      "CC-RangCC"
+     ]
+    },
+    {
+     "code": "5594",
+     "en": "Thakurgaon",
+     "bn": "ঠাকুরগাঁও",
+     "lat": 26.034,
+     "lon": 88.47,
+     "upazilas": [
+      {
+       "code": "559400",
+       "en": "Thakurgaon Sadar",
+       "bn": "ঠাকুরগাঁও সদর",
+       "lat": 26.034,
+       "lon": 88.47
+      }
+     ],
+     "city_corps": []
+    }
+   ]
+  },
+  {
+   "code": "60",
+   "en": "Sylhet",
+   "bn": "সিলেট",
+   "lat": 24.9,
+   "lon": 91.87,
+   "districts": [
+    {
+     "code": "6036",
+     "en": "Habiganj",
+     "bn": "হবিগঞ্জ",
+     "lat": 24.375,
+     "lon": 91.417,
+     "upazilas": [
+      {
+       "code": "603600",
+       "en": "Habiganj Sadar",
+       "bn": "হবিগঞ্জ সদর",
+       "lat": 24.375,
+       "lon": 91.417
+      }
+     ],
+     "city_corps": []
+    },
+    {
+     "code": "6058",
+     "en": "Moulvibazar",
+     "bn": "মৌলভীবাজার",
+     "lat": 24.483,
+     "lon": 91.777,
+     "upazilas": [
+      {
+       "code": "605800",
+       "en": "Moulvibazar Sadar",
+       "bn": "মৌলভীবাজার সদর",
+       "lat": 24.483,
+       "lon": 91.777
+      }
+     ],
+     "city_corps": []
+    },
+    {
+     "code": "6090",
+     "en": "Sunamganj",
+     "bn": "সুনামগঞ্জ",
+     "lat": 25.065,
+     "lon": 91.395,
+     "upazilas": [
+      {
+       "code": "609000",
+       "en": "Sunamganj Sadar",
+       "bn": "সুনামগঞ্জ সদর",
+       "lat": 25.065,
+       "lon": 91.395
+      }
+     ],
+     "city_corps": []
+    },
+    {
+     "code": "6091",
+     "en": "Sylhet",
+     "bn": "সিলেট",
+     "lat": 24.899,
+     "lon": 91.868,
+     "upazilas": [
+      {
+       "code": "609100",
+       "en": "Sylhet Sadar",
+       "bn": "সিলেট সদর",
+       "lat": 24.899,
+       "lon": 91.868
+      },
+      {
+       "code": "609165",
+       "en": "Beanibazar",
+       "bn": "বিয়ানীবাজার",
+       "lat": 24.819,
+       "lon": 92.17
+      },
+      {
+       "code": "609162",
+       "en": "Gowainghat",
+       "bn": "গোয়াইনঘাট",
+       "lat": 25.135,
+       "lon": 91.907
+      }
+     ],
+     "city_corps": [
+      "CC-SCC"
+     ]
+    }
+   ]
+  }
+ ],
+ "city_corporations": [
+  {
+   "code": "CC-DNCC",
+   "en": "Dhaka North City Corporation (DNCC)",
+   "bn": "ঢাকা উত্তর সিটি কর্পোরেশন",
+   "district": "3026",
+   "lat": 23.805,
+   "lon": 90.368,
+   "wards": 54,
+   "zones": 10
+  },
+  {
+   "code": "CC-DSCC",
+   "en": "Dhaka South City Corporation (DSCC)",
+   "bn": "ঢাকা দক্ষিণ সিটি কর্পোরেশন",
+   "district": "3026",
+   "lat": 23.71,
+   "lon": 90.407,
+   "wards": 75,
+   "zones": 5
+  },
+  {
+   "code": "CC-CCC",
+   "en": "Chattogram City Corporation (CCC)",
+   "bn": "চট্টগ্রাম সিটি কর্পোরেশন",
+   "district": "2015",
+   "lat": 22.335,
+   "lon": 91.834,
+   "wards": 41,
+   "zones": 0
+  },
+  {
+   "code": "CC-KCC",
+   "en": "Khulna City Corporation (KCC)",
+   "bn": "খুলনা সিটি কর্পোরেশন",
+   "district": "4047",
+   "lat": 22.846,
+   "lon": 89.54,
+   "wards": 31,
+   "zones": 0
+  },
+  {
+   "code": "CC-RCC",
+   "en": "Rajshahi City Corporation (RCC)",
+   "bn": "রাজশাহী সিটি কর্পোরেশন",
+   "district": "5081",
+   "lat": 24.374,
+   "lon": 88.604,
+   "wards": 30,
+   "zones": 0
+  },
+  {
+   "code": "CC-BCC",
+   "en": "Barishal City Corporation (BCC)",
+   "bn": "বরিশাল সিটি কর্পোরেশন",
+   "district": "1006",
+   "lat": 22.701,
+   "lon": 90.353,
+   "wards": 30,
+   "zones": 0
+  },
+  {
+   "code": "CC-SCC",
+   "en": "Sylhet City Corporation (SCC)",
+   "bn": "সিলেট সিটি কর্পোরেশন",
+   "district": "6091",
+   "lat": 24.899,
+   "lon": 91.868,
+   "wards": 42,
+   "zones": 0
+  },
+  {
+   "code": "CC-GCC",
+   "en": "Gazipur City Corporation (GCC)",
+   "bn": "গাজীপুর সিটি কর্পোরেশন",
+   "district": "3033",
+   "lat": 23.999,
+   "lon": 90.42,
+   "wards": 57,
+   "zones": 0,
+   "zone_names": [
+    "Tongi"
+   ]
+  },
+  {
+   "code": "CC-NCC",
+   "en": "Narayanganj City Corporation (NCC)",
+   "bn": "নারায়ণগঞ্জ সিটি কর্পোরেশন",
+   "district": "3067",
+   "lat": 23.624,
+   "lon": 90.5,
+   "wards": 27,
+   "zones": 0
+  },
+  {
+   "code": "CC-CuCC",
+   "en": "Cumilla City Corporation (CuCC)",
+   "bn": "কুমিল্লা সিটি কর্পোরেশন",
+   "district": "2019",
+   "lat": 23.457,
+   "lon": 91.181,
+   "wards": 27,
+   "zones": 0
+  },
+  {
+   "code": "CC-MCC",
+   "en": "Mymensingh City Corporation (MCC)",
+   "bn": "ময়মনসিংহ সিটি কর্পোরেশন",
+   "district": "4561",
+   "lat": 24.747,
+   "lon": 90.407,
+   "wards": 33,
+   "zones": 0
+  },
+  {
+   "code": "CC-RangCC",
+   "en": "Rangpur City Corporation (RangCC)",
+   "bn": "রংপুর সিটি কর্পোরেশন",
+   "district": "5585",
+   "lat": 25.746,
+   "lon": 89.252,
+   "wards": 33,
+   "zones": 0
+  }
+ ]
+}

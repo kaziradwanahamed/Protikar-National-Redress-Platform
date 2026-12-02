@@ -30,6 +30,7 @@ PASSWORD = "Demo@2026-STRICT"
 # Workspace key -> URL
 WORKSPACES = {
     "citizen": "/",
+    "whistleblower": "/whistleblower/",
     "udc": "/udc/",
     "officer": "/officer/",
     "field": "/officer/field/",
@@ -39,6 +40,7 @@ WORKSPACES = {
 # Which single workspace each role may enter (super = all).
 ROLE_ALLOWED = {
     "citizen": {"citizen"},
+    "whistleblower": {"whistleblower"},
     "udc": {"udc"},
     "gro": {"officer"},
     "field": {"field"},
@@ -78,17 +80,19 @@ def roles(db):
             role_level=role, incumbent_officer_id=f"EMP-{sid}",
         )
 
-    def mk(username, atype, seat="", level="", superu=False):
+    def mk(username, atype, seat="", level="", superu=False, whistle=False):
         return User.objects.create_user(
             username=username, password=PASSWORD, phone_number=f"+88017110{username[:5]}",
             email=f"{username}@protikar.test", account_type=atype,
             doptor_seat_id=seat, doptor_role_level=level, is_superuser=superu, is_staff=superu,
-            is_active=True,
+            is_whistleblower=whistle, is_active=True,
         )
 
     OFF = User.AccountType.OFFICER
     return {
         "citizen": mk("citizen", User.AccountType.CITIZEN),
+        # Whistleblower: a CITIZEN-type account flagged is_whistleblower -> WHISTLEBLOWER role.
+        "whistleblower": mk("whistle", User.AccountType.CITIZEN, whistle=True),
         "udc": mk("udc", OFF, "SEAT-UDC-SAVAR-01", RoleLevel.FIELD_WORKER),
         "gro": mk("gro", OFF, "SEAT-DNCC-Z2-GRO", RoleLevel.GRO),
         "field": mk("field", OFF, "SEAT-DPDC-MIRPUR-FW", RoleLevel.FIELD_WORKER),
@@ -335,3 +339,53 @@ def test_registered_user_can_sign_in_with_new_credentials():
     )
     assert resp.status_code == 302 and resp["Location"] == "/officer/"
     assert signin.get("/officer/").status_code == 200
+
+
+# ---------------------------------------------------------------------------
+# 7. Citizen / Whistleblower separation + Demo-switch lockdown
+# ---------------------------------------------------------------------------
+def test_guest_redirected_from_whistleblower_portal(roles):
+    resp = _client().get("/whistleblower/")
+    assert resp.status_code == 302 and resp["Location"].startswith("/login/")
+
+
+def test_demo_switch_forbidden_for_guest_and_non_superusers(roles):
+    url = reverse("accounts:demo-role-switch")
+    assert _client().post(url, {"username": "command_admin"}).status_code == 403
+    assert _client(roles["citizen"]).post(url, {"username": "command_admin"}).status_code == 403
+    assert _client(roles["command"]).post(url, {"username": "citizen_demo"}).status_code == 403
+    # A Super Admin is NOT blocked by the 403 gate (passes it; 404 => demo user not seeded here).
+    assert _client(roles["super"]).post(url, {"username": "citizen_demo"}).status_code != 403
+
+
+def test_citizen_portal_has_no_whistleblower_controls(roles):
+    html = _client(roles["citizen"]).get("/").content.decode("utf-8")
+    assert 'name="is_anonymous"' not in html  # anonymous-filing control removed for citizens
+    assert 'href="/whistleblower/"' not in html  # no Whistleblower tab for a Citizen
+
+
+def test_citizen_forbidden_on_whistleblower_portal(roles):
+    assert _client(roles["citizen"]).get("/whistleblower/").status_code == 403
+
+
+def test_whistleblower_only_reaches_its_portal(roles):
+    wb = _client(roles["whistleblower"])
+    assert wb.get("/whistleblower/").status_code == 200
+    for url in ("/", "/udc/", "/officer/", "/officer/field/", "/command/"):
+        assert wb.get(url).status_code == 403, f"whistleblower must be 403 on {url}"
+    assert wb.get("/analytics/").status_code == 200
+
+
+def test_whistleblower_navbar_shows_only_its_tab(roles):
+    resp = _client(roles["whistleblower"]).get("/whistleblower/")
+    html = resp.content.decode("utf-8")
+    assert 'href="/whistleblower/"' in html
+    assert 'href="/udc/"' not in html and 'href="/officer/"' not in html and 'href="/command/"' not in html
+    nav = resp.context["nav_permissions"]
+    assert nav["can_access_whistleblower"] and not nav["can_access_citizen"]
+    assert not any(nav[k] for k in ("can_access_udc", "can_access_officer", "can_access_field", "can_access_command"))
+
+
+def test_every_role_can_reach_analytics(roles):
+    for key in ROLE_ALLOWED:
+        assert _client(roles[key]).get("/analytics/").status_code == 200, f"{key} blocked from analytics"

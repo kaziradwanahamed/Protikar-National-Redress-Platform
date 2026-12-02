@@ -141,23 +141,25 @@ class Command(BaseCommand):
         return offices, seats
 
     def _seed_demo_accounts(self):
+        # Trailing flag is is_whistleblower: only whistleblower_demo is a protected
+        # Whistleblower (resolves to the WHISTLEBLOWER role / dedicated /whistleblower/).
         account_specs = [
-            ("citizen_demo", "Rafiqul", "Islam", "citizen.demo@mygov.bd", "+8801711100001", User.AccountType.CITIZEN, "", "", "", False, False, False),
-            ("whistleblower_demo", "Protected", "Citizen", "whistleblower@mygov.bd", "+8801711100002", User.AccountType.CITIZEN, "", "", "", False, False, False),
-            ("udc_operator", "Taslima", "Begum", "udc.savar@a2i.gov.bd", "+8801711100003", User.AccountType.OFFICER, "EMP-UDC-SAV", "SEAT-UDC-SAVAR-01", RoleLevel.FIELD_WORKER, False, False, False),
-            ("gro_dncc", "Sabina", "Akter", "gro.z2@dncc.gov.bd", "+8801711100004", User.AccountType.OFFICER, "EMP-DNCC-Z2", "SEAT-DNCC-Z2-GRO", RoleLevel.GRO, False, False, False),
-            ("supervisor_dpdc", "Engr. Reazul", "Islam", "exec.mirpur@dpdc.org.bd", "+8801711100005", User.AccountType.OFFICER, "EMP-DPDC-SUP", "SEAT-DPDC-MIRPUR-SUP", RoleLevel.SUPERVISOR, False, False, False),
-            ("field_worker_1", "Kamal", "Mia", "fw.mirpur@dpdc.org.bd", "+8801711100006", User.AccountType.OFFICER, "EMP-DPDC-FW1", "SEAT-DPDC-MIRPUR-FW", RoleLevel.FIELD_WORKER, False, False, False),
-            ("dc_dhaka_arbitrator", "Mahmudul", "Hossain", "dc.dhaka@mopa.gov.bd", "+8801711100007", User.AccountType.ARBITRATOR, "EMP-DC-DHK", "SEAT-DC-DHAKA-ARB", RoleLevel.APPELLATE, True, True, False),
+            ("citizen_demo", "Rafiqul", "Islam", "citizen.demo@mygov.bd", "+8801711100001", User.AccountType.CITIZEN, "", "", "", False, False, False, False),
+            ("whistleblower_demo", "Protected", "Citizen", "whistleblower@mygov.bd", "+8801711100002", User.AccountType.CITIZEN, "", "", "", False, False, False, True),
+            ("udc_operator", "Taslima", "Begum", "udc.savar@a2i.gov.bd", "+8801711100003", User.AccountType.OFFICER, "EMP-UDC-SAV", "SEAT-UDC-SAVAR-01", RoleLevel.FIELD_WORKER, False, False, False, False),
+            ("gro_dncc", "Sabina", "Akter", "gro.z2@dncc.gov.bd", "+8801711100004", User.AccountType.OFFICER, "EMP-DNCC-Z2", "SEAT-DNCC-Z2-GRO", RoleLevel.GRO, False, False, False, False),
+            ("supervisor_dpdc", "Engr. Reazul", "Islam", "exec.mirpur@dpdc.org.bd", "+8801711100005", User.AccountType.OFFICER, "EMP-DPDC-SUP", "SEAT-DPDC-MIRPUR-SUP", RoleLevel.SUPERVISOR, False, False, False, False),
+            ("field_worker_1", "Kamal", "Mia", "fw.mirpur@dpdc.org.bd", "+8801711100006", User.AccountType.OFFICER, "EMP-DPDC-FW1", "SEAT-DPDC-MIRPUR-FW", RoleLevel.FIELD_WORKER, False, False, False, False),
+            ("dc_dhaka_arbitrator", "Mahmudul", "Hossain", "dc.dhaka@mopa.gov.bd", "+8801711100007", User.AccountType.ARBITRATOR, "EMP-DC-DHK", "SEAT-DC-DHAKA-ARB", RoleLevel.APPELLATE, True, True, False, False),
             # command_admin is a COMMAND-tier role (NOT a superuser) under strict RBAC.
-            ("command_admin", "Dr. Abdus", "Salam", "command@cabinet.gov.bd", "+8801711100008", User.AccountType.ARBITRATOR, "EMP-CAB-001", "SEAT-CABINET-CMD-01", RoleLevel.APPELLATE, True, True, False),
+            ("command_admin", "Dr. Abdus", "Salam", "command@cabinet.gov.bd", "+8801711100008", User.AccountType.ARBITRATOR, "EMP-CAB-001", "SEAT-CABINET-CMD-01", RoleLevel.APPELLATE, True, True, False, False),
             # super_admin is the only is_superuser=True account: full cross-role access.
-            ("super_admin", "System", "Administrator", "superadmin@protikar.gov.bd", "+8801711100009", User.AccountType.SYSTEM, "", "", "", True, True, True),
+            ("super_admin", "System", "Administrator", "superadmin@protikar.gov.bd", "+8801711100009", User.AccountType.SYSTEM, "", "", "", True, True, True, False),
         ]
 
         users = {}
         profiles = {}
-        for uname, fn, ln, email, phone, atype, emp_id, seat_id, rlevel, oversight, staff, superu in account_specs:
+        for uname, fn, ln, email, phone, atype, emp_id, seat_id, rlevel, oversight, staff, superu, whistle in account_specs:
             user, _ = User.objects.update_or_create(
                 username=uname,
                 defaults={
@@ -170,6 +172,7 @@ class Command(BaseCommand):
                     "doptor_seat_id": seat_id,
                     "doptor_role_level": rlevel,
                     "is_oversight_cell": oversight,
+                    "is_whistleblower": whistle,
                     "is_staff": staff,
                     "is_superuser": superu,
                     "is_active": True,
@@ -198,6 +201,29 @@ class Command(BaseCommand):
                     },
                 )
                 profiles[uname] = prof
+
+        # Multi-tier oversight Authority Officers — one per administrative tier.
+        authority_specs = [
+            ("auth_ministry_power", "Zahid", "Hasan", "power.div@mopemr.gov.bd", "+8801711100011", "MINISTRY", "MIN-POWER"),
+            ("auth_dc_dhaka", "Farhana", "Rahman", "dc.office@dhaka.gov.bd", "+8801711100012", "DISTRICT_DC", "DC-DHAKA"),
+            ("auth_upazila_savar", "Nasir", "Uddin", "uno.savar@dhaka.gov.bd", "+8801711100013", "UPAZILA", "UPZ-SAVAR"),
+            ("auth_union_ashulia", "Shahidul", "Islam", "chairman.ashulia@up.gov.bd", "+8801711100014", "UNION", "UP-ASHULIA"),
+            ("auth_cc_dncc", "Rokeya", "Begum", "admin.dncc@dncc.gov.bd", "+8801711100015", "CITY_CORP", "CC-DNCC"),
+        ]
+        for uname, fn, ln, email, phone, tier, scope in authority_specs:
+            au, _ = User.objects.update_or_create(
+                username=uname,
+                defaults={
+                    "first_name": fn, "last_name": ln, "email": email, "phone_number": phone,
+                    "account_type": User.AccountType.OFFICER,
+                    "authority_tier": tier, "authority_scope_code": scope,
+                    "is_active": True,
+                },
+            )
+            au.set_password(DEMO_PASSWORD)
+            au.save(update_fields=["password"])
+            users[uname] = au
+
         return users, profiles
 
     def _log_once(self, complaint: Complaint, action: str, actor_id: str, seat_id: str = "", payload: dict | None = None):

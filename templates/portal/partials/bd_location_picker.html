@@ -1,0 +1,84 @@
+{% comment %}
+Reusable Bangladesh Administrative Location Picker.
+Division -> District/Zila -> Area Type -> Upazila|City Corporation -> Union/Zone -> Ward.
+Self-contained Alpine component; emits hidden fields admin_geo_code + structured text,
+and syncs two-ways with any map via bdgeo:pan / bdgeo:locate window events.
+The host page must load static/portal/js/bd_admin_geo.js.
+{% endcomment %}
+<div x-data="bdLocationPicker()" x-init="lang='{{ portal_lang }}'; init()"
+     class="space-y-3 p-4 rounded-lg bg-canvas border border-hairline">
+  <div class="flex items-center justify-between">
+    <span class="text-xs font-semibold text-ink flex items-center gap-1.5">
+      <svg class="w-3.5 h-3.5 text-civic" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75"><path d="M12 21s-7-5.5-7-11a7 7 0 0114 0c0 5.5-7 11-7 11z"/><circle cx="12" cy="10" r="2.5"/></svg>
+      {% if portal_lang == 'bn' %}প্রশাসনিক অবস্থান নির্বাচন{% else %}Administrative location{% endif %}
+    </span>
+    <span class="text-[11px] text-ink-muted" x-show="!loaded">{% if portal_lang == 'bn' %}লোড হচ্ছে…{% else %}loading…{% endif %}</span>
+  </div>
+
+  <div class="grid grid-cols-1 sm:grid-cols-2 gap-3">
+    <div>
+      <label class="block text-[11px] font-medium text-ink-secondary mb-1">{% if portal_lang == 'bn' %}১. বিভাগ (Division){% else %}1. Division (বিভাগ){% endif %}</label>
+      <select x-model="divisionCode" @change="onDivisionChange()" class="w-full rounded-lg border border-hairline bg-surface px-3 py-2 text-sm text-ink">
+        <option value="">{% if portal_lang == 'bn' %}— বিভাগ নির্বাচন —{% else %}— Select Division —{% endif %}</option>
+        <template x-for="d in _divisions" :key="d.code"><option :value="d.code" x-text="label(d)"></option></template>
+      </select>
+    </div>
+    <div>
+      <label class="block text-[11px] font-medium text-ink-secondary mb-1">{% if portal_lang == 'bn' %}২. জেলা (District){% else %}2. District / Zila (জেলা){% endif %}</label>
+      <select x-model="districtCode" @change="onDistrictChange()" :disabled="!divisionCode" class="w-full rounded-lg border border-hairline bg-surface px-3 py-2 text-sm text-ink disabled:opacity-50">
+        <option value="">{% if portal_lang == 'bn' %}— জেলা নির্বাচন —{% else %}— Select District —{% endif %}</option>
+        <template x-for="d in _districts" :key="d.code"><option :value="d.code" x-text="label(d)"></option></template>
+      </select>
+    </div>
+  </div>
+
+  <div x-show="districtCode && _cityCorps.length" class="flex flex-wrap items-center gap-4 text-xs" x-cloak>
+    <span class="text-ink-secondary">{% if portal_lang == 'bn' %}৩. এলাকার ধরন:{% else %}3. Area type:{% endif %}</span>
+    <label class="inline-flex items-center gap-1.5 cursor-pointer"><input type="radio" value="rural" x-model="areaType" @change="onAreaTypeChange()" class="text-civic"> {% if portal_lang == 'bn' %}উপজেলা / গ্রামীণ{% else %}Upazila / Rural{% endif %}</label>
+    <label class="inline-flex items-center gap-1.5 cursor-pointer"><input type="radio" value="citycorp" x-model="areaType" @change="onAreaTypeChange()" class="text-civic"> {% if portal_lang == 'bn' %}সিটি কর্পোরেশন{% else %}City Corporation{% endif %}</label>
+  </div>
+
+  <div class="grid grid-cols-1 sm:grid-cols-2 gap-3" x-show="districtCode" x-cloak>
+    <div x-show="areaType === 'rural'">
+      <label class="block text-[11px] font-medium text-ink-secondary mb-1">{% if portal_lang == 'bn' %}৪. উপজেলা (Upazila){% else %}4. Upazila (উপজেলা){% endif %}</label>
+      <select x-model="upazilaCode" @change="onUpazilaChange()" class="w-full rounded-lg border border-hairline bg-surface px-3 py-2 text-sm text-ink">
+        <option value="">{% if portal_lang == 'bn' %}— উপজেলা নির্বাচন বা নিচে ইউনিয়ন টাইপ করুন —{% else %}— Select Upazila (or type union below) —{% endif %}</option>
+        <template x-for="u in _upazilas" :key="u.code"><option :value="u.code" x-text="label(u)"></option></template>
+      </select>
+    </div>
+    <div x-show="areaType === 'citycorp'">
+      <label class="block text-[11px] font-medium text-ink-secondary mb-1">{% if portal_lang == 'bn' %}৪. সিটি কর্পোরেশন{% else %}4. City Corporation (সিটি কর্পোরেশন){% endif %}</label>
+      <select x-model="cityCorpCode" @change="onCityCorpChange()" class="w-full rounded-lg border border-hairline bg-surface px-3 py-2 text-sm text-ink">
+        <option value="">{% if portal_lang == 'bn' %}— সিটি কর্পোরেশন নির্বাচন —{% else %}— Select City Corporation —{% endif %}</option>
+        <template x-for="c in _cityCorps" :key="c.code"><option :value="c.code" x-text="label(c)"></option></template>
+      </select>
+    </div>
+
+    <div>
+      <label class="block text-[11px] font-medium text-ink-secondary mb-1">{% if portal_lang == 'bn' %}৫. ইউনিয়ন / পৌরসভা / অঞ্চল{% else %}5. Union / Pourashava / Zone (ইউনিয়ন){% endif %}</label>
+      <input type="text" x-model="unionText" list="bd-union-datalist" placeholder="{% if portal_lang == 'bn' %}যেকোনো ইউনিয়ন / পৌরসভা / অঞ্চল লিখুন{% else %}Type any union / pourashava / zone{% endif %}" class="w-full rounded-lg border border-hairline bg-surface px-3 py-2 text-sm text-ink">
+      <datalist id="bd-union-datalist"><template x-for="un in _unions" :key="un"><option :value="un"></option></template></datalist>
+    </div>
+
+    <div>
+      <label class="block text-[11px] font-medium text-ink-secondary mb-1">{% if portal_lang == 'bn' %}৬. ওয়ার্ড নং (Ward){% else %}6. Ward No. (ওয়ার্ড নং){% endif %}</label>
+      <select x-model="wardNo" class="w-full rounded-lg border border-hairline bg-surface px-3 py-2 text-sm text-ink">
+        <option value="">{% if portal_lang == 'bn' %}— ওয়ার্ড —{% else %}— Ward —{% endif %}</option>
+        <template x-for="w in wardOptions()" :key="w"><option :value="w" x-text="w"></option></template>
+      </select>
+    </div>
+  </div>
+
+  {# Submitted fields: BBS code + structured location text. #}
+  <input type="hidden" name="admin_geo_code" :value="adminGeoCode">
+  <input type="hidden" name="division" :value="divisionName()">
+  <input type="hidden" name="district" :value="districtName()">
+  <input type="hidden" name="upazila_or_citycorp" :value="areaName()">
+  <input type="hidden" name="union_or_zone" :value="unionText">
+  <input type="hidden" name="ward" :value="wardNo">
+
+  <p class="text-[11px] text-ink-muted" x-show="adminGeoCode" x-cloak>
+    {% if portal_lang == 'bn' %}নির্বাচিত বিবিএস কোড{% else %}Selected BBS geocode{% endif %}:
+    <span class="font-mono text-ink" x-text="adminGeoCode"></span>
+  </p>
+</div>

@@ -24,11 +24,14 @@ services:
       # Neon PostgreSQL connection string — set in the Render dashboard; never commit it.
       - key: DATABASE_URL
         sync: false
-      # AI Cognitive Triage: flip to "True" and set AI_SERVICE_URL to the Modal
-      # endpoint to use the remote JanataVoice service instead of in-process triage.
+      # AI Cognitive Triage runs on Modal (serverless). FastAPIAITriageClient
+      # falls back to in-process local triage if Modal is unreachable or times out,
+      # so the app stays fully functional even when the endpoint is cold/down.
       - key: USE_REMOTE_AI_SERVICE
-        value: "False"
+        value: "True"
       - key: AI_SERVICE_URL
-        sync: false
+        value: https://ahamedkaziradwan94--protikar-ai-service-fastapi-app.modal.run
+      - key: AI_SERVICE_TIMEOUT_SECONDS
+        value: "25"
       - key: WEB_CONCURRENCY
         value: "2"

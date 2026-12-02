@@ -2,6 +2,7 @@ from django.conf import settings
 
 from apps.accounts.demo_roles import DEMO_ROLES
 from apps.accounts.rbac import nav_permissions_for
+from apps.portal.authority import authority_dashboard_label
 from apps.complaints.models import CitizenNotification
 from apps.portal.i18n import STATUS_LABELS, URGENCY_LABELS, get_portal_strings
 
@@ -56,16 +57,25 @@ def portal_i18n(request):
     # here break page rendering — fall back to the public-only navbar.
     try:
         nav_permissions = nav_permissions_for(user)
+        if nav_permissions.get("can_access_authority") and user and user.is_authenticated:
+            nav_permissions["authority_label"] = authority_dashboard_label(user, lang)
     except Exception:
+        # Deny-by-default on error: hide every role workspace tab, keep only the
+        # always-public Transparency & analytics (and Sign in, rendered separately).
         nav_permissions = {
             "role": "GUEST",
-            "can_access_citizen": True,
+            "is_authenticated": bool(user and user.is_authenticated),
+            "is_super_admin": False,
+            "can_access_citizen": False,
+            "can_access_whistleblower": False,
             "can_access_analytics": True,
             "can_access_srs": True,
             "can_access_udc": False,
             "can_access_officer": False,
             "can_access_field": False,
             "can_access_command": False,
+            "can_access_authority": False,
+            "authority_label": "Authority",
         }
 
     return {

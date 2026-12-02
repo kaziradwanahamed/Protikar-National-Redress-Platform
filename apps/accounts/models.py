@@ -43,6 +43,36 @@ class User(AbstractUser):
         db_index=True,
         help_text="Grants privileged RBAC access to unseal whistleblower identities via Vault.",
     )
+    is_whistleblower = models.BooleanField(
+        default=False,
+        db_index=True,
+        help_text=(
+            "Marks a citizen-type account as a protected Whistleblower. Resolves to the "
+            "WHISTLEBLOWER portal role (dedicated /whistleblower/ portal; anonymous, "
+            "Vault-sealed filing) instead of the regular Citizen portal."
+        ),
+    )
+
+    class AuthorityTier(models.TextChoices):
+        MINISTRY = "MINISTRY", "Ministry / Division (মন্ত্রণালয়)"
+        DISTRICT_DC = "DISTRICT_DC", "Deputy Commissioner / District (জেলা প্রশাসক)"
+        UPAZILA = "UPAZILA", "Upazila (উপজেলা)"
+        UNION = "UNION", "Union Parishad (ইউনিয়ন পরিষদ)"
+        CITY_CORP = "CITY_CORP", "City Corporation (সিটি কর্পোরেশন)"
+
+    authority_tier = models.CharField(
+        max_length=16,
+        blank=True,
+        db_index=True,
+        choices=AuthorityTier.choices,
+        help_text="Multi-tier oversight authority tier; when set, resolves to the AUTHORITY_OFFICER role.",
+    )
+    authority_scope_code = models.CharField(
+        max_length=32,
+        blank=True,
+        db_index=True,
+        help_text="Jurisdiction scope, e.g. MIN-POWER, DC-DHAKA, UPZ-SAVAR, UP-ASHULIA, CC-DNCC.",
+    )
     preferred_language = models.CharField(max_length=5, default="bn")
 
     class Meta:

@@ -1,0 +1,72 @@
+{% extends "portal/base.html" %}
+
+{% block title %}{% if portal_lang == 'bn' %}গোপন তথ্যদাতা পোর্টাল{% else %}Whistleblower Portal{% endif %} · {{ t.brand_title }}{% endblock %}
+
+{% block content %}
+<div class="max-w-3xl mx-auto space-y-6" x-data="{ textBn: '', textEn: '', trackCode: '', lat: '', lon: '' }"
+     x-init="window.addEventListener('bdgeo:pan', (e) => { lat = Number(e.detail.lat).toFixed(5); lon = Number(e.detail.lon).toFixed(5); })">
+
+  <!-- Header / privacy assurance -->
+  <div class="rounded-xl border border-hairline bg-surface p-5 sm:p-6">
+    <div class="flex items-start gap-3">
+      <span class="w-10 h-10 rounded-lg bg-crimson-tint text-crimson flex items-center justify-center shrink-0" aria-hidden="true">
+        <svg class="w-5 h-5" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5"><rect x="4" y="11" width="16" height="9" rx="2"/><path d="M8 11V8a4 4 0 018 0v3"/></svg>
+      </span>
+      <div class="min-w-0">
+        <h1 class="text-xl font-semibold text-ink">{% if portal_lang == 'bn' %}গোপন তথ্যদাতা পোর্টাল{% else %}Whistleblower Portal{% endif %}</h1>
+        <p class="text-sm text-ink-secondary mt-0.5">
+          {% if portal_lang == 'bn' %}আপনার পরিচয় ওভারসাইট সেলের ভল্ট এনভেলপ এনক্রিপশনে সিল করা হয় এবং স্থানীয় দপ্তর থেকে গোপন থাকে।{% else %}Your identity is sealed under Oversight-Cell Vault envelope encryption and masked from local offices.{% endif %}
+        </p>
+      </div>
+    </div>
+    <div class="mt-4 flex flex-wrap items-center gap-2 text-[11px] font-mono text-ink-muted">
+      <span class="inline-flex items-center gap-1.5 px-2 py-1 rounded-full bg-canvas border border-hairline"><span class="w-1.5 h-1.5 rounded-full bg-crimson"></span>{% if portal_lang == 'bn' %}বেনামী ফাইলিং{% else %}Anonymous filing{% endif %}</span>
+      <span class="inline-flex items-center gap-1.5 px-2 py-1 rounded-full bg-canvas border border-hairline">AES-256-GCM · Vault Transit</span>
+    </div>
+  </div>
+
+  <!-- 1. File a protected report (always anonymous, enforced server-side by role) -->
+  <div class="rounded-xl border border-hairline bg-surface p-5 sm:p-6">
+    <h2 class="text-sm font-semibold text-ink mb-4">{% if portal_lang == 'bn' %}১. সুরক্ষিত প্রতিবেদন দাখিল করুন{% else %}1. File a protected report{% endif %}</h2>
+    <form hx-post="{% url 'portal:htmx-submit' %}" hx-target="#wb-submission-result" hx-swap="innerHTML" hx-encoding="multipart/form-data" class="space-y-4">
+      {% csrf_token %}
+      <div class="grid grid-cols-1 md:grid-cols-2 gap-4">
+        <div>
+          <label class="block text-xs font-medium text-ink-secondary mb-1.5">{% if portal_lang == 'bn' %}বিবরণ (বাংলা){% else %}Description (Bangla){% endif %}</label>
+          <textarea name="raw_text_bn" x-model="textBn" rows="4" placeholder="অনিয়ম বা দুর্নীতির বিস্তারিত বিবরণ..." class="w-full rounded-lg border border-hairline bg-surface px-3 py-2 text-sm text-ink focus:outline-none focus:border-civic"></textarea>
+        </div>
+        <div>
+          <label class="block text-xs font-medium text-ink-secondary mb-1.5">{% if portal_lang == 'bn' %}বিবরণ (ইংরেজি){% else %}Description (English){% endif %}</label>
+          <textarea name="raw_text_en" x-model="textEn" rows="4" placeholder="Describe the irregularity or wrongdoing..." class="w-full rounded-lg border border-hairline bg-surface px-3 py-2 text-sm text-ink focus:outline-none focus:border-civic"></textarea>
+        </div>
+      </div>
+
+      <input type="hidden" name="lat" :value="lat">
+      <input type="hidden" name="lon" :value="lon">
+      {% include "portal/partials/bd_location_picker.html" %}
+
+      <div class="flex flex-wrap items-center justify-between gap-3">
+        <p class="text-[11px] text-ink-muted">{% if portal_lang == 'bn' %}কোনো নাম বা ফোন নম্বর এই প্রতিবেদনে সংযুক্ত হবে না।{% else %}No name or phone number is attached to this report.{% endif %}</p>
+        <button type="submit" :disabled="!textBn && !textEn" class="px-4 py-2 rounded-lg bg-crimson text-white text-sm font-medium hover:opacity-90 disabled:opacity-40 transition-opacity">
+          {% if portal_lang == 'bn' %}সিল করে দাখিল করুন{% else %}Seal &amp; submit{% endif %}
+        </button>
+      </div>
+    </form>
+    <div id="wb-submission-result" class="mt-4"></div>
+  </div>
+
+  <!-- 2. Track a previously filed report -->
+  <div class="rounded-xl border border-hairline bg-surface p-5 sm:p-6">
+    <h2 class="text-sm font-semibold text-ink mb-4">{% if portal_lang == 'bn' %}২. আপনার প্রতিবেদন ট্র্যাক করুন{% else %}2. Track your report{% endif %}</h2>
+    <form hx-get="{% url 'portal:htmx-track' %}" hx-target="#wb-track-result" hx-swap="innerHTML" class="flex gap-2">
+      <input type="text" name="tracking_code" x-model="trackCode" placeholder="{{ t.track_placeholder }}" class="flex-1 rounded-lg border border-hairline bg-surface px-3 py-2 text-sm font-mono text-ink focus:outline-none focus:border-civic">
+      <button type="submit" class="px-4 py-2 rounded-lg border border-hairline bg-canvas text-sm font-medium text-ink hover:border-civic transition-colors">{% if portal_lang == 'bn' %}ট্র্যাক{% else %}Track{% endif %}</button>
+    </form>
+    <div id="wb-track-result" class="mt-4"></div>
+  </div>
+</div>
+{% endblock %}
+
+{% block extra_scripts %}
+<script src="/static/portal/js/bd_admin_geo.js"></script>
+{% endblock %}

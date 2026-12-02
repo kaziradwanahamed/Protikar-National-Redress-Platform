@@ -15,7 +15,7 @@ DEMO_ROLES: list[dict[str, str]] = [
         "username": "whistleblower_demo",
         "label": "Whistleblower",
         "subtitle": "Vault-encrypted anonymous",
-        "redirect_url": "/",
+        "redirect_url": "/whistleblower/",
     },
     {
         "username": "udc_operator",

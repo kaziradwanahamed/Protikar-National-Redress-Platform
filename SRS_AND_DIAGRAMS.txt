@@ -1,0 +1,974 @@
+================================================================================
+ SOFTWARE REQUIREMENTS SPECIFICATION (SRS) & SYSTEM DESIGN DIAGRAMS
+ Government of Bangladesh — One-Stop AI Citizen Grievance & Redress Platform
+ "Protikar / প্রতিকার"
+================================================================================
+ Document        : SRS_AND_DIAGRAMS.txt  (single comprehensive deliverable)
+ Version         : 1.1  (FR/NFR reformatted to 3-field style; diagrams delivered
+                   as Gemini/ChatGPT prompts + importable draw.io XML)
+ Date            : 2026-12-02
+ Prepared by     : Principal Software Architect & Systems Analyst (reverse-SRS)
+ Grounding       : 100% reverse-engineered from the ACTUAL implemented codebase
+                   (apps/accounts, apps/complaints, apps/organogram, apps/workflow,
+                   apps/ai_triage, apps/disaster, apps/esb, apps/portal, ai_service).
+ Stack           : Django 5.1 + GeoDjango (PostgreSQL 16 + PostGIS 3.4), DRF,
+                   HTMX + Alpine.js + Tailwind + Leaflet/Google Maps, Celery + Redis,
+                   Kafka (KRaft), MinIO (SSE-S3), HashiCorp Vault (Transit),
+                   standalone FastAPI AI microservice (deployable on Modal).
+
+--------------------------------------------------------------------------------
+ ZERO-MISMATCH GUARANTEE
+--------------------------------------------------------------------------------
+ Every section below (Functional Requirements FR01..FR22, Non-Functional
+ Requirements NFR01..NFR10, Use Case Diagram, Use Case Descriptions, Activity
+ Diagram, Sequence Diagram, Class Diagram, ERD) is derived from ONE canonical
+ dictionary (Section D). The exact Django model class names, database table names
+ (db_table), TextChoices status values, PortalRole identifiers, URL routes, RBAC
+ decorators and canonical stakeholder names are reused verbatim across the FR/NFR
+ text, the Gemini/ChatGPT diagram prompts and the draw.io XML blocks. No invented
+ entities, statuses or stakeholders.
+
+================================================================================
+ TABLE OF CONTENTS
+================================================================================
+ SECTION D — CANONICAL SYSTEM DICTIONARY (single source of truth)
+   D.1  Actors / Stakeholders
+   D.2  Effective Portal Roles (PortalRole StrEnum)
+   D.3  Complaint Lifecycle Statuses (Complaint.ComplaintStatus)
+   D.4  Urgency Tiers & Statutory SLA (Complaint.UrgencyTier)
+   D.5  Canonical Models & Database Tables (per app)
+   D.6  Endpoints, Views & RBAC Gates
+
+ PART 1 — SOFTWARE REQUIREMENTS SPECIFICATION (SRS)
+   1.1  Functional Requirements            FR01 … FR22   (3-field format)
+   1.2  Non-Functional Requirements         NFR01 … NFR10 (3-field format)
+
+ PART 2 — UML & SYSTEM DESIGN DIAGRAMS  (Gemini/ChatGPT prompt + draw.io XML each)
+   2.1  Use Case Diagram
+   2.2  Use Case Descriptions (UC-01 … UC-08)
+   2.3  Activity Diagram — End-to-End Grievance Lifecycle
+   2.4  Sequence Diagram — Submit to Triage to Resolve to Approve to Verify to Close
+   2.5  Class Diagram
+   2.6  Entity-Relationship Diagram (ERD)
+
+ Each FR/NFR uses EXACTLY three fields:
+     FRnn / NFRnn: <Short Title>
+     Description : The system shall <requirement grounded in the real codebase>.
+     Stakeholder : <comma-separated exact stakeholders from D.1>.
+
+
+================================================================================
+ SECTION D — CANONICAL SYSTEM DICTIONARY (SINGLE SOURCE OF TRUTH)
+================================================================================
+
+--------------------------------------------------------------------------------
+ D.1  ACTORS / STAKEHOLDERS   (exact names reused in every FR/NFR + diagram)
+--------------------------------------------------------------------------------
+ Human actors resolve to exactly ONE effective PortalRole via
+ apps/accounts/rbac.py :: get_portal_role(user). System actors are services.
+
+ Citizen                 — account_type=CITIZEN (not whistleblower). Owns a
+                           CitizenProfile (UCT + pseudonymous public hash). Portal: /.
+ Whistleblower           — account_type=CITIZEN AND is_whistleblower=True. Anonymous,
+                           Vault-sealed filing. Portal: /whistleblower/.
+ UDC Operator            — account_type=OFFICER, FIELD_WORKER level on a Union Digital
+                           Center ("UDC") seat. Portal: /udc/ (assisted intake).
+ GRO / Unit Supervisor   — account_type=OFFICER, doptor_role_level in {GRO,SUPERVISOR}.
+                           Portal: /officer/ (+ /htmx/officer/*).
+ Field Worker            — account_type=OFFICER, FIELD_WORKER level on a non-UDC seat.
+                           Portal: /officer/field/.
+ Authority Officer       — account_type=OFFICER with authority_tier set. Five tiers:
+                           MINISTRY / DISTRICT_DC / UPAZILA / UNION / CITY_CORP.
+                           Portal: /authority/ (jurisdiction-scoped).
+ Command Admin           — account_type=ARBITRATOR OR doptor_role_level=APPELLATE
+                           (Command Admin / DC Arbitrator). Portal: /command/.
+ Super Admin             — is_superuser=True. Full cross-role access everywhere.
+ Modal AI Service        — standalone FastAPI "AI Cognitive Triage Service"
+                           (ai_service/main.py): ASR + VLM/OCR + 58-Ministry/350+-Agency
+                           classifier + Geo-NER + Compound Splitter.
+ External ESB Agencies   — GRS, Doptor (SSO/Organogram), myGov/Porichoy, e-Nothi, WASA,
+                           DESCO, DPDC, 999/Fire/Armed Forces/CPP, BRTA, RHD, LGED,
+                           DNCC, DSCC (apps/esb AgencyEndpoint registry).
+ Celery Beat Scheduler   — automated 5-minute 4-tier SLA escalation daemon, Tier-2 RPA
+                           10-minute bridge, Monthly DDCC daemon.
+ Oversight Cell          — is_oversight_cell=True; privileged RBAC to unseal
+                           WhistleblowerVaultRecord identities via Vault.
+
+--------------------------------------------------------------------------------
+ D.2  EFFECTIVE PORTAL ROLES — PortalRole (apps/accounts/rbac.py, StrEnum)
+--------------------------------------------------------------------------------
+ Resolution order (first match wins), per get_portal_role():
+   is_superuser                              -> SUPER_ADMIN
+   authority_tier set                        -> AUTHORITY_OFFICER
+   account_type=ARBITRATOR OR level=APPELLATE-> COMMAND
+   account_type=CITIZEN + is_whistleblower   -> WHISTLEBLOWER
+   account_type=CITIZEN                      -> CITIZEN
+   account_type=OFFICER + level in {GRO,SUP} -> OFFICER
+   account_type=OFFICER + level=FIELD_WORKER -> UDC_OPERATOR (UDC seat) else FIELD_WORKER
+   else (authenticated, no workspace)        -> GUEST (403, never redirect)
+
+   Value             Home URL          Access rule
+   ---------------   ---------------   ------------------------------------------
+   GUEST             /login/           nothing (unauthenticated -> 302 /login/)
+   CITIZEN           /                 can_access_citizen
+   WHISTLEBLOWER     /whistleblower/   can_access_whistleblower
+   UDC_OPERATOR      /udc/             can_access_udc
+   OFFICER           /officer/         can_access_officer   (+ seat isolation)
+   FIELD_WORKER      /officer/field/   can_access_field     (+ assignment isolation)
+   COMMAND           /command/         can_access_command
+   AUTHORITY_OFFICER /authority/       can_access_authority (+ jurisdiction isolation)
+   SUPER_ADMIN       /command/         EVERYTHING (bypasses all gates)
+
+ Always-public (guests included): /analytics/ and /login/.
+ Gate: @require_portal_roles(*roles) in apps/portal/decorators.py
+   unauthenticated -> 302 /login/?next=... (HTMX: HX-Redirect header);
+   authenticated wrong role -> HTTP 403 (HTMX action_toast.html else 403_forbidden.html);
+   is_superuser -> always allowed.
+
+--------------------------------------------------------------------------------
+ D.3  COMPLAINT LIFECYCLE STATUSES — Complaint.ComplaintStatus (TextChoices)
+--------------------------------------------------------------------------------
+ PRIMARY:
+   SUBMITTED, ROUTED, TRANSFERRED, ARBITRATION_LOCKED, IN_PROGRESS,
+   ON_HOLD_PROCUREMENT, DISASTER_SLA_SUSPENDED, RESOLVED_PENDING,
+   PENDING_CITIZEN_VERIFY, CONTESTED_BY_OFFICER, UNFOUNDED_CLEARED, CLOSED
+ LEGACY ALIASES:
+   TRIAGED, ASSIGNED, ON_HOLD, ARBITRATION, CLOSED_ACCEPTED,
+   REOPENED_REJECTED, MERGED_DUPLICATE, DISASTER_FROZEN
+
+ HoldReasonCode: EGP_TENDER | BUDGET_APPROVAL | DISASTER_FREEZE
+ ResolutionReport.CitizenVerdict:       PENDING | ACCEPTED | REJECTED
+ ResolutionReport.AdminApprovalStatus:  PENDING | APPROVED | REWORK_REQUESTED
+
+--------------------------------------------------------------------------------
+ D.4  URGENCY TIERS & STATUTORY SLA — Complaint.UrgencyTier (TextChoices)
+--------------------------------------------------------------------------------
+   P1 Emergency / Life-Safety .......... 4-hour SLA (Accept-First, Dispute-Later)
+   P2 Urgent / Essential Utility Outage. 48-hour SLA
+   P3 Standard Service Delivery ........ 7-15-day SLA
+   P4 Infrastructure / Policy Request .. 30-day SLA
+ SLA clock + pause intervals tracked by workflow.WorkflowTracker
+ (70% field sub-deadline, 80% yellow warning, 100% breach).
+
+--------------------------------------------------------------------------------
+ D.5  CANONICAL MODELS & DATABASE TABLES (exact class -> db_table)
+--------------------------------------------------------------------------------
+ apps/accounts/models.py
+   User                     -> accounts_user                     (PK id:UUID)
+   CitizenProfile           -> accounts_citizen_profile          (PK profile_id:UUID)
+   MobileOTPChallenge       -> accounts_mobile_otp_challenge      (PK challenge_id:UUID)
+   WhistleblowerVaultRecord -> accounts_whistleblower_vault_record(PK record_id:UUID)
+ apps/complaints/models.py
+   Complaint                -> complaints_complaint               (PK complaint_id:UUID)
+   TicketAssignment         -> complaints_ticket_assignment       (PK assignment_id:UUID)
+   ResolutionReport         -> complaints_resolution_report       (PK report_id:UUID)
+   AuditLog                 -> complaints_audit_log               (PK log_id:UUID; immutable)
+   ComplaintProgressUpdate  -> complaints_progress_update         (PK update_id:UUID)
+   CitizenNotification      -> complaints_citizen_notification    (PK notification_id:UUID)
+   [module fn] notify_users_multichannel(users, complaint, event_type, title, message)
+ apps/organogram/models.py
+   RoleLevel (TextChoices: APPELLATE, GRO, SUPERVISOR, FIELD_WORKER)
+   DoptorOffice             -> organogram_doptor_office           (PK office_id:UUID)
+   DoptorSeat               -> organogram_doptor_seat             (PK seat_id:UUID)
+   DoptorVacancyAlert       -> organogram_doptor_vacancy_alert    (PK alert_id:UUID)
+   ServiceAreaPolygon       -> organogram_service_area_polygon    (PK area_id:UUID; MultiPolygon)
+ apps/workflow/models.py
+   WorkflowTracker          -> workflow_tracker                   (PK tracker_id:UUID)
+   CapitalMilestone         -> workflow_capital_milestone         (PK milestone_id:UUID)
+   ArbitrationCase          -> workflow_arbitration_case          (PK arbitration_id:UUID)
+   EscalationEvent          -> workflow_escalation_event          (PK event_id:UUID)
+   DDCCAgendaItem           -> workflow_ddcc_agenda_item          (PK agenda_id:UUID)
+ apps/ai_triage/models.py
+   TriageRun                -> ai_triage_run                      (PK run_id:UUID)
+   SubTicketDependency      -> ai_triage_subticket_dependency     (PK dependency_id:UUID)
+   MasterIncidentSubscription -> ai_triage_master_incident_subscription (PK subscription_id:UUID)
+ apps/disaster/models.py
+   CrisisZone               -> disaster_crisis_zone               (PK crisis_id:UUID; MultiPolygon)
+   EmergencyCommandDispatch -> disaster_emergency_command_dispatch(PK dispatch_id:UUID; Point)
+ apps/esb/models.py
+   AgencyEndpoint           -> esb_agency_endpoint                (PK endpoint_id:UUID)
+   ESBDeliveryLog           -> esb_delivery_log                   (PK delivery_id:UUID)
+   OmnichannelIntakeRecord  -> esb_omnichannel_intake             (PK intake_id:UUID)
+
+--------------------------------------------------------------------------------
+ D.6  ENDPOINTS, VIEWS & RBAC GATES (apps/portal/urls.py + views.py)
+--------------------------------------------------------------------------------
+   Route                                    View                       Gate (role)
+   --------------------------------------   ------------------------   -----------------
+   GET  /                                    portal_home                CITIZEN
+   GET  /whistleblower/                       whistleblower_view         WHISTLEBLOWER
+   GET  /authority/                           authority_dashboard        AUTHORITY_OFFICER, SUPER_ADMIN
+   GET/POST /login/                           login_view                 public (signin|register)
+   GET  /udc/                                 udc_desk                   UDC_OPERATOR
+   GET  /officer/                             officer_workspace          OFFICER (+seat isolation)
+   GET  /officer/field/                       field_worker_view          FIELD_WORKER (+assignment iso)
+   GET  /command/                             command_center             COMMAND
+   GET  /analytics/                           public_analytics           public
+   POST /htmx/ai-suggest/                     htmx_ai_suggest            CITIZEN, WHISTLEBLOWER
+   POST /htmx/submit/                         htmx_submit_complaint      CITIZEN, WHISTLEBLOWER
+   POST /htmx/two-key/<uuid>/verdict/         htmx_two_key_verdict       CITIZEN, WHISTLEBLOWER (+owner)
+   GET  /htmx/track/                          htmx_track_complaint       CITIZEN, WHISTLEBLOWER
+   POST /htmx/officer/<uuid>/action/          htmx_officer_action        OFFICER (+seat isolation)
+   POST /htmx/field/submit-resolution/        htmx_field_submit_resolution FIELD_WORKER (+assignment iso)
+   POST /htmx/field/progress-update/          htmx_field_progress_update FIELD_WORKER (+assignment iso)
+   POST /htmx/resolution/<uuid>/review/       htmx_resolution_review     COMMAND, AUTHORITY_OFFICER
+   POST /htmx/command/toggle-crisis/          htmx_toggle_crisis_mode    COMMAND
+   POST /htmx/command/esb-sync/<code>/        htmx_esb_test_sync         COMMAND
+   POST /htmx/analytics/verify-audit-chain/   htmx_verify_audit_chain    public
+   GET  /command/export/ddcc.csv              export_ddcc_csv            COMMAND
+   GET  /api/nearby-cases/, check-duplicate/  nearby/check_duplicate_api CITIZEN
+
+
+================================================================================
+ PART 1 — SOFTWARE REQUIREMENTS SPECIFICATION (SRS)
+================================================================================
+
+--------------------------------------------------------------------------------
+ 1.1  FUNCTIONAL REQUIREMENTS (FR01 … FR22)
+--------------------------------------------------------------------------------
+
+FR01: Citizen Identity Verification & Authentication
+Description: The system shall authenticate citizens via myGov/Porichoy OIDC, hashed Mobile OTP challenges and NID/Birth-Registration binding, provisioning a verified account with a persistent Unified Citizen Token and salted pseudonymous public hash.
+Stakeholder: Citizen, External ESB Agencies.
+
+FR02: Self-Service Registration & Role-First Strict RBAC
+Description: The system shall let the public self-register for a chosen role and log in immediately, and shall gate every workspace by the user's single effective portal role (unauthenticated redirected to login, wrong role returned HTTP 403, superuser granted full access) with no cross-role visibility.
+Stakeholder: Citizen, UDC Operator, GRO / Unit Supervisor, Field Worker, Authority Officer, Command Admin, Super Admin.
+
+FR03: Multimodal Grievance Submission & Cascading Geo-Location
+Description: The system shall accept bilingual text, uploaded voice and photo evidence, a cascading Bangladesh administrative location (Division to District to Upazila/City-Corp to Union/Ward) and a GPS point, creating a geo-tagged Complaint (SUBMITTED) stamped with the citizen's pseudonymous token.
+Stakeholder: Citizen, Whistleblower.
+
+FR04: UDC Assisted-Intake Desk
+Description: The system shall let Union Digital Center operators file assisted walk-in grievances on a citizen's behalf, run AI triage, and issue a printable intake receipt.
+Stakeholder: UDC Operator, Citizen.
+
+FR05: Anonymous Whistleblower Filing & Vault Sealing
+Description: The system shall provide a dedicated anonymous whistleblower portal whose real-identity mapping is AES-256-GCM envelope-encrypted under HashiCorp Vault and unsealable only by the Oversight Cell, kept strictly isolated from the Citizen portal.
+Stakeholder: Whistleblower, Oversight Cell.
+
+FR06: Live AI Routing Suggestion
+Description: The system shall suggest the likely ministry, local jurisdiction, recommended urgency tier and confidence as the citizen types, calling the Modal AI service when enabled and falling back to a local classifier so the page never fails.
+Stakeholder: Citizen, Whistleblower, Modal AI Service.
+
+FR07: AI Cognitive Triage & Hierarchical Department Classification
+Description: The system shall run Bangla/dialect ASR, VLM/OCR evidence validation, a 58-Ministry/350+-Agency hierarchical classifier and Geo-NER, routing by confidence (85%+ auto-route, 60-84% GRO review, under 60% clarifying questions) and persisting a TriageRun.
+Stakeholder: Modal AI Service, GRO / Unit Supervisor, Citizen.
+
+FR08: Compound Splitting, Spatial Deduplication & Master Incident
+Description: The system shall split multi-department grievances into dependent child sub-tickets, deduplicate complaints within 200 metres into a master cluster, and let other citizens link to and boost a Master Incident.
+Stakeholder: Modal AI Service, Citizen.
+
+FR09: Zero-Black-Hole Doptor Seat Routing & Assignment
+Description: The system shall route a complaint to a Doptor office and organogram seat by PostGIS point-in-polygon jurisdiction, and on a vacant seat fall back to the additional-charge then immediate-supervisor seat while alerting Doptor HR.
+Stakeholder: GRO / Unit Supervisor, Command Admin.
+
+FR10: Officer / GRO Workspace & Strict Seat Isolation
+Description: The system shall present each officer a seat inbox with live SLA bands and action controls (assign-field, transfer, progress update, procurement hold, contest, arbitration ruling), permitting action only on tickets in their own or subordinate seats.
+Stakeholder: GRO / Unit Supervisor, Super Admin.
+
+FR11: Interim Progress Updates, Live Timeline & Multi-Channel Notifications
+Description: The system shall record timestamped progress updates on the citizen timeline and dispatch lifecycle notifications across In-App, SMS and Push, additionally emailing internal recipients.
+Stakeholder: GRO / Unit Supervisor, Field Worker, Citizen.
+
+FR12: Tiered SLA Lifecycle Clock & Field Sub-Deadlines
+Description: The system shall maintain a pausable statutory SLA clock per P1-P4 tier with a 70% field-worker sub-deadline, an 80% yellow warning, a 72-hour citizen-verify window and a 48-hour officer rebuttal window.
+Stakeholder: Celery Beat Scheduler, GRO / Unit Supervisor, Command Admin.
+
+FR13: Anti-Ping-Pong Transfer Cap & Jurisdiction Arbitration
+Description: The system shall cap complaint transfers at two (enforced by a database constraint) and, on a third attempt, lock the ticket into a Cabinet/DC arbitration case (ARBITRATION_LOCKED) resolved by a binding ruling.
+Stakeholder: GRO / Unit Supervisor, Command Admin.
+
+FR14: Field Worker Offline-First PWA & Geo-Tagged Resolution
+Description: The system shall provide an installable offline-first field-worker PWA that submits a geo-tagged after-photo gated by a 100-metre PostGIS distance check, binding the report to the worker's own seat and never closing the ticket directly.
+Stakeholder: Field Worker.
+
+FR15: Command / Authority Completion Approval Gate
+Description: The system shall hold a submitted field completion as RESOLVED_PENDING until a Command Admin or in-jurisdiction Authority Officer approves it (moving it to PENDING_CITIZEN_VERIFY and notifying the citizen) or requests rework (reopening to IN_PROGRESS and notifying the field worker).
+Stakeholder: Command Admin, Authority Officer, Field Worker, Citizen.
+
+FR16: Two-Key Citizen Verification
+Description: The system shall let only the owning citizen accept a completed grievance (closing it with an immutable audit entry) or reject it (reopening and auto-escalating) within a 72-hour window.
+Stakeholder: Citizen, Whistleblower.
+
+FR17: Officer Right-of-Reply / Contest & Unfounded-Cleared
+Description: The system shall let an officer contest a disputed grievance within a 48-hour right-of-reply window with evidence (CONTESTED_BY_OFFICER), apply anti-abuse strikes for verified false filings, and resolve to UNFOUNDED_CLEARED.
+Stakeholder: GRO / Unit Supervisor, Citizen.
+
+FR18: Procurement Hold & Capital Milestone Tracker
+Description: The system shall pause the SLA under a verified e-GP tender or D-Nothi reference (ON_HOLD_PROCUREMENT) and publish a four-stage public Capital Milestone tracker on the citizen timeline.
+Stakeholder: GRO / Unit Supervisor, Citizen.
+
+FR19: 4-Tier SLA Escalation, DDCC & APA Scorecard
+Description: The system shall auto-escalate SLA breaches across four tiers with an APA scorecard penalty and place Level-3 breaches on the monthly DDCC agenda, exportable as CSV and a printable report.
+Stakeholder: Celery Beat Scheduler, Command Admin.
+
+FR20: Multi-Tier Authority Oversight Dashboard
+Description: The system shall provide a jurisdiction-scoped oversight dashboard across five authority tiers (Ministry, District/DC, Upazila, Union, City Corporation), showing each officer only complaints matching their scope filter while a Super Admin may view any jurisdiction.
+Stakeholder: Authority Officer, Super Admin.
+
+FR21: Immutable SHA-256 Audit Ledger & Public Transparency Analytics
+Description: The system shall append every material action to an immutable SHA-256 hash-chained audit ledger with live chain verification, and publish a public bilingual analytics dashboard of SLA, urgency and citizen-trust metrics.
+Stakeholder: Super Admin, Command Admin, Citizen.
+
+FR22: Disaster Crisis Mode, Life-Safety Fast-Lane & ESB Interoperability
+Description: The system shall activate disaster crisis zones (auto at 5x rolling velocity or manual toggle) that freeze routine P3/P4 SLAs (DISASTER_SLA_SUSPENDED) and fast-lane P1 life-safety dispatches, and interoperate with external agencies over a 3-tier ESB and omnichannel (WhatsApp/Messenger/2G SMS-USSD) intake.
+Stakeholder: Command Admin, External ESB Agencies, Citizen.
+
+--------------------------------------------------------------------------------
+ 1.2  NON-FUNCTIONAL REQUIREMENTS (NFR01 … NFR10)
+--------------------------------------------------------------------------------
+
+NFR01: Access Control & Application Security
+Description: The system shall enforce strict role-first RBAC on every workspace (login redirect, 403, or superuser bypass), CSRF protection on all state-changing requests, owner-only Two-Key verdicts, HMAC-SHA256-signed Tier-1 ESB webhooks and an AES-256 encrypted media store.
+Stakeholder: Super Admin, Command Admin, Citizen, Whistleblower.
+
+NFR02: Cryptographic Audit Integrity
+Description: The system shall record every material action in an append-only SHA-256 hash-chained ledger that rejects updates and deletes at both model and queryset layers and supports full-chain cryptographic verification.
+Stakeholder: Super Admin, Command Admin, Authority Officer, Citizen.
+
+NFR03: Privacy & Whistleblower Confidentiality
+Description: The system shall preserve citizen pseudonymity via salted Unified Citizen Token hashing on every complaint, envelope-encrypt whistleblower identities under HashiCorp Vault, restrict and audit all unsealing to the Oversight Cell, and apply 3-strike anti-abuse pre-moderation on verified false filings.
+Stakeholder: Citizen, Whistleblower, Oversight Cell.
+
+NFR04: Geospatial Performance
+Description: The system shall use PostGIS geography (SRID 4326) with spatial indexes and ST_DWithin for proximity operations (200 m deduplication, 250 m duplicate detection, 100 m verification gate), plus Uber H3 indexing and composite indexes for SLA and BBS/status queues.
+Stakeholder: Citizen, GRO / Unit Supervisor, Field Worker, Command Admin.
+
+NFR05: Responsiveness & Resilient AI
+Description: The system shall keep the UI responsive via debounced HTMX partial renders and Redis caching, and shall apply bounded timeouts and retries to the AI client with automatic local fallback so a slow or absent Modal AI Service never blocks intake.
+Stakeholder: Citizen, Modal AI Service.
+
+NFR06: Scalability
+Description: The system shall scale through a stateless web tier, Celery multi-queue workers plus Beat, Kafka surge ingestion and an autoscaling Modal deployment of the AI microservice.
+Stakeholder: Super Admin, Command Admin, Celery Beat Scheduler.
+
+NFR07: Availability & Reliability
+Description: The system shall prevent orphaned tickets via Zero-Black-Hole seat fallback, enforce data integrity with database CheckConstraints (transfer_count <= 2, confidence in [0,1], hold requires reference) and unique active assignment per role, use transactional intake and ledger writes, and degrade gracefully (map fallback, disaster SLA suspension, health/readiness endpoints).
+Stakeholder: GRO / Unit Supervisor, Field Worker, Command Admin.
+
+NFR08: Usability & Bilingual Accessibility
+Description: The system shall provide a fully bilingual Bangla/English interface with localized numerals and status/urgency labels, a mobile-responsive layout, and an installable offline-first field-worker PWA.
+Stakeholder: Citizen, UDC Operator, Field Worker.
+
+NFR09: Interoperability & Omnichannel Intake
+Description: The system shall interoperate with national agencies through a 3-tier ESB (signed REST/webhooks, 10-minute RPA DB bridge, Zero-IT Union workspace) with idempotent delivery logging, and accept low-connectivity intake over WhatsApp, Messenger and sub-140-byte 2G SMS/USSD.
+Stakeholder: External ESB Agencies, Citizen, Command Admin.
+
+NFR10: Compliance, Maintainability & Deployability
+Description: The system shall uphold statutory P1-P4 SLAs, APA scorecards and monthly DDCC exports; keep RBAC single-sourced and workflow/AI/disaster logic in a dedicated service layer; and remain portable via 12-factor settings, containerized NDC/Render deployment and a Modal-deployable AI microservice.
+Stakeholder: Command Admin, Super Admin, Authority Officer.
+
+================================================================================
+ PART 2 — UML & SYSTEM DESIGN DIAGRAMS
+================================================================================
+ Each diagram is delivered TWICE: (a) a paste-ready Gemini/ChatGPT prompt that
+ regenerates it, and (b) an importable draw.io (mxGraph) XML block. In draw.io:
+ Extras > Edit Diagram… > select-all, paste the XML, click OK. All actor and
+ stakeholder names, FR01..FR22 / NFR01..NFR10 IDs and statuses match Section D.
+
+--------------------------------------------------------------------------------
+ 2.1  USE CASE DIAGRAM
+--------------------------------------------------------------------------------
+ Actors (D.1): Citizen, Whistleblower, UDC Operator, GRO / Unit Supervisor,
+ Field Worker, Oversight Cell, Authority Officer, Command Admin, Super Admin,
+ Modal AI Service, External ESB Agencies, Celery Beat Scheduler.
+ Use cases = FR01..FR22.
+
+ >>> GEMINI / CHATGPT PROMPT (paste to regenerate):
+ ----------------------------------------------------------------------------
+ "Draw a UML Use Case Diagram titled 'Protikar — GoB AI Citizen Grievance
+ Platform'. Place one system boundary containing 22 use cases labelled exactly
+ FR01 Identity & Auth, FR02 Register & RBAC, FR03 Submit Grievance, FR04 UDC
+ Assisted Intake, FR05 Whistleblower Vault Filing, FR06 Live AI Suggestion,
+ FR07 AI Cognitive Triage, FR08 Split/Dedup/Master Incident, FR09 Seat Routing,
+ FR10 Officer Workspace, FR11 Progress & Notify, FR12 SLA Clock, FR13 Transfer
+ Cap & Arbitration, FR14 Field Geo-Resolution, FR15 Approval Gate, FR16 Two-Key
+ Verify, FR17 Officer Contest, FR18 Procurement Hold, FR19 Escalation/DDCC/APA,
+ FR20 Authority Oversight, FR21 Audit Ledger & Analytics, FR22 Crisis/Fast-Lane/
+ ESB. Actors on the sides: Citizen (FR01,FR03,FR06,FR16,FR21), Whistleblower
+ (FR03,FR05,FR16), UDC Operator (FR04), GRO/Unit Supervisor (FR10,FR11,FR13,
+ FR17,FR18), Field Worker (FR11,FR14), Oversight Cell (FR05), Authority Officer
+ (FR15,FR20), Command Admin (FR13,FR15,FR19,FR22), Super Admin (FR02,FR20),
+ Modal AI Service (FR06,FR07,FR08), External ESB Agencies (FR01,FR22), Celery
+ Beat Scheduler (FR12,FR19). Add <<include>> FR03->FR07, FR07->FR09, FR14->FR15,
+ FR15->FR16; add <<extend>> FR07->FR08, FR16->FR19."
+ ----------------------------------------------------------------------------
+
+ >>> DRAW.IO IMPORTABLE XML:
+ ----------------------------------------------------------------------------
+<mxfile host="app.diagrams.net">
+  <diagram name="Use Case Diagram" id="usecase">
+    <mxGraphModel dx="1100" dy="760" grid="0" gridSize="10" guides="1" tooltips="1" connect="1" arrows="1" fold="1" page="1" pageScale="1" pageWidth="1169" pageHeight="826" math="0" shadow="0">
+      <root>
+        <mxCell id="0"/>
+        <mxCell id="1" parent="0"/>
+        <mxCell id="bnd" value="Protikar — GoB AI Citizen Grievance Platform" style="rounded=0;whiteSpace=wrap;html=1;verticalAlign=top;fontStyle=1;fillColor=none;strokeColor=#333333;" vertex="1" parent="1"><mxGeometry x="340" y="48" width="560" height="660" as="geometry"/></mxCell>
+        <mxCell id="a1" value="Citizen" style="shape=umlActor;verticalLabelPosition=bottom;verticalAlign=top;html=1;outlineConnect=0;" vertex="1" parent="1"><mxGeometry x="60" y="80" width="30" height="60" as="geometry"/></mxCell>
+        <mxCell id="a2" value="Whistleblower" style="shape=umlActor;verticalLabelPosition=bottom;verticalAlign=top;html=1;" vertex="1" parent="1"><mxGeometry x="60" y="180" width="30" height="60" as="geometry"/></mxCell>
+        <mxCell id="a3" value="UDC Operator" style="shape=umlActor;verticalLabelPosition=bottom;verticalAlign=top;html=1;" vertex="1" parent="1"><mxGeometry x="60" y="280" width="30" height="60" as="geometry"/></mxCell>
+        <mxCell id="a4" value="GRO / Unit Supervisor" style="shape=umlActor;verticalLabelPosition=bottom;verticalAlign=top;html=1;" vertex="1" parent="1"><mxGeometry x="60" y="380" width="30" height="60" as="geometry"/></mxCell>
+        <mxCell id="a5" value="Field Worker" style="shape=umlActor;verticalLabelPosition=bottom;verticalAlign=top;html=1;" vertex="1" parent="1"><mxGeometry x="60" y="480" width="30" height="60" as="geometry"/></mxCell>
+        <mxCell id="a6" value="Oversight Cell" style="shape=umlActor;verticalLabelPosition=bottom;verticalAlign=top;html=1;" vertex="1" parent="1"><mxGeometry x="60" y="580" width="30" height="60" as="geometry"/></mxCell>
+        <mxCell id="a7" value="Authority Officer" style="shape=umlActor;verticalLabelPosition=bottom;verticalAlign=top;html=1;" vertex="1" parent="1"><mxGeometry x="1000" y="80" width="30" height="60" as="geometry"/></mxCell>
+        <mxCell id="a8" value="Command Admin" style="shape=umlActor;verticalLabelPosition=bottom;verticalAlign=top;html=1;" vertex="1" parent="1"><mxGeometry x="1000" y="180" width="30" height="60" as="geometry"/></mxCell>
+        <mxCell id="a9" value="Super Admin" style="shape=umlActor;verticalLabelPosition=bottom;verticalAlign=top;html=1;" vertex="1" parent="1"><mxGeometry x="1000" y="280" width="30" height="60" as="geometry"/></mxCell>
+        <mxCell id="a10" value="Modal AI Service" style="shape=umlActor;verticalLabelPosition=bottom;verticalAlign=top;html=1;" vertex="1" parent="1"><mxGeometry x="1000" y="380" width="30" height="60" as="geometry"/></mxCell>
+        <mxCell id="a11" value="External ESB Agencies" style="shape=umlActor;verticalLabelPosition=bottom;verticalAlign=top;html=1;" vertex="1" parent="1"><mxGeometry x="1000" y="480" width="30" height="60" as="geometry"/></mxCell>
+        <mxCell id="a12" value="Celery Beat Scheduler" style="shape=umlActor;verticalLabelPosition=bottom;verticalAlign=top;html=1;" vertex="1" parent="1"><mxGeometry x="1000" y="580" width="30" height="60" as="geometry"/></mxCell>
+        <mxCell id="u1" value="FR01 Identity and Auth" style="ellipse;whiteSpace=wrap;html=1;fillColor=#dae8fc;strokeColor=#6c8ebf;" vertex="1" parent="1"><mxGeometry x="360" y="80" width="200" height="36" as="geometry"/></mxCell>
+        <mxCell id="u2" value="FR02 Register and RBAC" style="ellipse;whiteSpace=wrap;html=1;fillColor=#dae8fc;strokeColor=#6c8ebf;" vertex="1" parent="1"><mxGeometry x="360" y="136" width="200" height="36" as="geometry"/></mxCell>
+        <mxCell id="u3" value="FR03 Submit Grievance" style="ellipse;whiteSpace=wrap;html=1;fillColor=#dae8fc;strokeColor=#6c8ebf;" vertex="1" parent="1"><mxGeometry x="360" y="192" width="200" height="36" as="geometry"/></mxCell>
+        <mxCell id="u4" value="FR04 UDC Assisted Intake" style="ellipse;whiteSpace=wrap;html=1;fillColor=#dae8fc;strokeColor=#6c8ebf;" vertex="1" parent="1"><mxGeometry x="360" y="248" width="200" height="36" as="geometry"/></mxCell>
+        <mxCell id="u5" value="FR05 Whistleblower Vault Filing" style="ellipse;whiteSpace=wrap;html=1;fillColor=#dae8fc;strokeColor=#6c8ebf;" vertex="1" parent="1"><mxGeometry x="360" y="304" width="200" height="36" as="geometry"/></mxCell>
+        <mxCell id="u6" value="FR06 Live AI Suggestion" style="ellipse;whiteSpace=wrap;html=1;fillColor=#dae8fc;strokeColor=#6c8ebf;" vertex="1" parent="1"><mxGeometry x="360" y="360" width="200" height="36" as="geometry"/></mxCell>
+        <mxCell id="u7" value="FR07 AI Cognitive Triage" style="ellipse;whiteSpace=wrap;html=1;fillColor=#dae8fc;strokeColor=#6c8ebf;" vertex="1" parent="1"><mxGeometry x="360" y="416" width="200" height="36" as="geometry"/></mxCell>
+        <mxCell id="u8" value="FR08 Split Dedup Master" style="ellipse;whiteSpace=wrap;html=1;fillColor=#dae8fc;strokeColor=#6c8ebf;" vertex="1" parent="1"><mxGeometry x="360" y="472" width="200" height="36" as="geometry"/></mxCell>
+        <mxCell id="u9" value="FR09 Seat Routing" style="ellipse;whiteSpace=wrap;html=1;fillColor=#dae8fc;strokeColor=#6c8ebf;" vertex="1" parent="1"><mxGeometry x="360" y="528" width="200" height="36" as="geometry"/></mxCell>
+        <mxCell id="u10" value="FR10 Officer Workspace" style="ellipse;whiteSpace=wrap;html=1;fillColor=#dae8fc;strokeColor=#6c8ebf;" vertex="1" parent="1"><mxGeometry x="360" y="584" width="200" height="36" as="geometry"/></mxCell>
+        <mxCell id="u11" value="FR11 Progress and Notify" style="ellipse;whiteSpace=wrap;html=1;fillColor=#dae8fc;strokeColor=#6c8ebf;" vertex="1" parent="1"><mxGeometry x="360" y="640" width="200" height="36" as="geometry"/></mxCell>
+        <mxCell id="u12" value="FR12 SLA Clock" style="ellipse;whiteSpace=wrap;html=1;fillColor=#d5e8d4;strokeColor=#82b366;" vertex="1" parent="1"><mxGeometry x="680" y="80" width="200" height="36" as="geometry"/></mxCell>
+        <mxCell id="u13" value="FR13 Transfer Cap Arbitration" style="ellipse;whiteSpace=wrap;html=1;fillColor=#d5e8d4;strokeColor=#82b366;" vertex="1" parent="1"><mxGeometry x="680" y="136" width="200" height="36" as="geometry"/></mxCell>
+        <mxCell id="u14" value="FR14 Field Geo-Resolution" style="ellipse;whiteSpace=wrap;html=1;fillColor=#d5e8d4;strokeColor=#82b366;" vertex="1" parent="1"><mxGeometry x="680" y="192" width="200" height="36" as="geometry"/></mxCell>
+        <mxCell id="u15" value="FR15 Approval Gate" style="ellipse;whiteSpace=wrap;html=1;fillColor=#d5e8d4;strokeColor=#82b366;" vertex="1" parent="1"><mxGeometry x="680" y="248" width="200" height="36" as="geometry"/></mxCell>
+        <mxCell id="u16" value="FR16 Two-Key Verify" style="ellipse;whiteSpace=wrap;html=1;fillColor=#d5e8d4;strokeColor=#82b366;" vertex="1" parent="1"><mxGeometry x="680" y="304" width="200" height="36" as="geometry"/></mxCell>
+        <mxCell id="u17" value="FR17 Officer Contest" style="ellipse;whiteSpace=wrap;html=1;fillColor=#d5e8d4;strokeColor=#82b366;" vertex="1" parent="1"><mxGeometry x="680" y="360" width="200" height="36" as="geometry"/></mxCell>
+        <mxCell id="u18" value="FR18 Procurement Hold" style="ellipse;whiteSpace=wrap;html=1;fillColor=#d5e8d4;strokeColor=#82b366;" vertex="1" parent="1"><mxGeometry x="680" y="416" width="200" height="36" as="geometry"/></mxCell>
+        <mxCell id="u19" value="FR19 Escalation DDCC APA" style="ellipse;whiteSpace=wrap;html=1;fillColor=#d5e8d4;strokeColor=#82b366;" vertex="1" parent="1"><mxGeometry x="680" y="472" width="200" height="36" as="geometry"/></mxCell>
+        <mxCell id="u20" value="FR20 Authority Oversight" style="ellipse;whiteSpace=wrap;html=1;fillColor=#d5e8d4;strokeColor=#82b366;" vertex="1" parent="1"><mxGeometry x="680" y="528" width="200" height="36" as="geometry"/></mxCell>
+        <mxCell id="u21" value="FR21 Audit Ledger Analytics" style="ellipse;whiteSpace=wrap;html=1;fillColor=#d5e8d4;strokeColor=#82b366;" vertex="1" parent="1"><mxGeometry x="680" y="584" width="200" height="36" as="geometry"/></mxCell>
+        <mxCell id="u22" value="FR22 Crisis Fast-Lane ESB" style="ellipse;whiteSpace=wrap;html=1;fillColor=#d5e8d4;strokeColor=#82b366;" vertex="1" parent="1"><mxGeometry x="680" y="640" width="200" height="36" as="geometry"/></mxCell>
+        <mxCell id="e1" style="endArrow=none;html=1;" edge="1" parent="1" source="a1" target="u1"><mxGeometry relative="1" as="geometry"/></mxCell>
+        <mxCell id="e2" style="endArrow=none;html=1;" edge="1" parent="1" source="a1" target="u3"><mxGeometry relative="1" as="geometry"/></mxCell>
+        <mxCell id="e3" style="endArrow=none;html=1;" edge="1" parent="1" source="a1" target="u6"><mxGeometry relative="1" as="geometry"/></mxCell>
+        <mxCell id="e4" style="endArrow=none;html=1;" edge="1" parent="1" source="a1" target="u16"><mxGeometry relative="1" as="geometry"/></mxCell>
+        <mxCell id="e5" style="endArrow=none;html=1;" edge="1" parent="1" source="a1" target="u21"><mxGeometry relative="1" as="geometry"/></mxCell>
+        <mxCell id="e6" style="endArrow=none;html=1;" edge="1" parent="1" source="a2" target="u5"><mxGeometry relative="1" as="geometry"/></mxCell>
+        <mxCell id="e7" style="endArrow=none;html=1;" edge="1" parent="1" source="a2" target="u3"><mxGeometry relative="1" as="geometry"/></mxCell>
+        <mxCell id="e8" style="endArrow=none;html=1;" edge="1" parent="1" source="a2" target="u16"><mxGeometry relative="1" as="geometry"/></mxCell>
+        <mxCell id="e9" style="endArrow=none;html=1;" edge="1" parent="1" source="a3" target="u4"><mxGeometry relative="1" as="geometry"/></mxCell>
+        <mxCell id="e10" style="endArrow=none;html=1;" edge="1" parent="1" source="a4" target="u10"><mxGeometry relative="1" as="geometry"/></mxCell>
+        <mxCell id="e11" style="endArrow=none;html=1;" edge="1" parent="1" source="a4" target="u11"><mxGeometry relative="1" as="geometry"/></mxCell>
+        <mxCell id="e12" style="endArrow=none;html=1;" edge="1" parent="1" source="a4" target="u13"><mxGeometry relative="1" as="geometry"/></mxCell>
+        <mxCell id="e13" style="endArrow=none;html=1;" edge="1" parent="1" source="a4" target="u17"><mxGeometry relative="1" as="geometry"/></mxCell>
+        <mxCell id="e14" style="endArrow=none;html=1;" edge="1" parent="1" source="a4" target="u18"><mxGeometry relative="1" as="geometry"/></mxCell>
+        <mxCell id="e15" style="endArrow=none;html=1;" edge="1" parent="1" source="a5" target="u14"><mxGeometry relative="1" as="geometry"/></mxCell>
+        <mxCell id="e16" style="endArrow=none;html=1;" edge="1" parent="1" source="a5" target="u11"><mxGeometry relative="1" as="geometry"/></mxCell>
+        <mxCell id="e17" style="endArrow=none;html=1;" edge="1" parent="1" source="a6" target="u5"><mxGeometry relative="1" as="geometry"/></mxCell>
+        <mxCell id="e18" style="endArrow=none;html=1;" edge="1" parent="1" source="a7" target="u20"><mxGeometry relative="1" as="geometry"/></mxCell>
+        <mxCell id="e19" style="endArrow=none;html=1;" edge="1" parent="1" source="a7" target="u15"><mxGeometry relative="1" as="geometry"/></mxCell>
+        <mxCell id="e20" style="endArrow=none;html=1;" edge="1" parent="1" source="a8" target="u15"><mxGeometry relative="1" as="geometry"/></mxCell>
+        <mxCell id="e21" style="endArrow=none;html=1;" edge="1" parent="1" source="a8" target="u19"><mxGeometry relative="1" as="geometry"/></mxCell>
+        <mxCell id="e22" style="endArrow=none;html=1;" edge="1" parent="1" source="a8" target="u22"><mxGeometry relative="1" as="geometry"/></mxCell>
+        <mxCell id="e23" style="endArrow=none;html=1;" edge="1" parent="1" source="a8" target="u13"><mxGeometry relative="1" as="geometry"/></mxCell>
+        <mxCell id="e24" style="endArrow=none;html=1;" edge="1" parent="1" source="a9" target="u2"><mxGeometry relative="1" as="geometry"/></mxCell>
+        <mxCell id="e25" style="endArrow=none;html=1;" edge="1" parent="1" source="a9" target="u20"><mxGeometry relative="1" as="geometry"/></mxCell>
+        <mxCell id="e26" style="endArrow=none;html=1;" edge="1" parent="1" source="a10" target="u6"><mxGeometry relative="1" as="geometry"/></mxCell>
+        <mxCell id="e27" style="endArrow=none;html=1;" edge="1" parent="1" source="a10" target="u7"><mxGeometry relative="1" as="geometry"/></mxCell>
+        <mxCell id="e28" style="endArrow=none;html=1;" edge="1" parent="1" source="a10" target="u8"><mxGeometry relative="1" as="geometry"/></mxCell>
+        <mxCell id="e29" style="endArrow=none;html=1;" edge="1" parent="1" source="a11" target="u22"><mxGeometry relative="1" as="geometry"/></mxCell>
+        <mxCell id="e30" style="endArrow=none;html=1;" edge="1" parent="1" source="a11" target="u1"><mxGeometry relative="1" as="geometry"/></mxCell>
+        <mxCell id="e31" style="endArrow=none;html=1;" edge="1" parent="1" source="a12" target="u12"><mxGeometry relative="1" as="geometry"/></mxCell>
+        <mxCell id="e32" style="endArrow=none;html=1;" edge="1" parent="1" source="a12" target="u19"><mxGeometry relative="1" as="geometry"/></mxCell>
+        <mxCell id="i1" value="include" style="endArrow=open;dashed=1;html=1;fontSize=9;" edge="1" parent="1" source="u3" target="u7"><mxGeometry relative="1" as="geometry"/></mxCell>
+        <mxCell id="i2" value="include" style="endArrow=open;dashed=1;html=1;fontSize=9;" edge="1" parent="1" source="u7" target="u9"><mxGeometry relative="1" as="geometry"/></mxCell>
+        <mxCell id="i3" value="extend" style="endArrow=open;dashed=1;html=1;fontSize=9;" edge="1" parent="1" source="u7" target="u8"><mxGeometry relative="1" as="geometry"/></mxCell>
+        <mxCell id="i4" value="include" style="endArrow=open;dashed=1;html=1;fontSize=9;" edge="1" parent="1" source="u14" target="u15"><mxGeometry relative="1" as="geometry"/></mxCell>
+        <mxCell id="i5" value="include" style="endArrow=open;dashed=1;html=1;fontSize=9;" edge="1" parent="1" source="u15" target="u16"><mxGeometry relative="1" as="geometry"/></mxCell>
+        <mxCell id="i6" value="extend" style="endArrow=open;dashed=1;html=1;fontSize=9;" edge="1" parent="1" source="u16" target="u19"><mxGeometry relative="1" as="geometry"/></mxCell>
+      </root>
+    </mxGraphModel>
+  </diagram>
+</mxfile>
+ ----------------------------------------------------------------------------
+
+--------------------------------------------------------------------------------
+ 2.2  USE CASE DESCRIPTIONS  (UC-01 … UC-08, key flows)
+--------------------------------------------------------------------------------
+ UC-01 · Submit Multimodal Grievance                         [implements FR03, FR07]
+   Actor(s)        : Citizen  [primary];  Modal AI Service
+   Pre-conditions  : Authenticated Citizen; at least one of text/voice/photo.
+   Trigger         : Citizen posts the intake form (/htmx/submit/).
+   Main flow       : 1. System persists uploaded voice/photo to storage.
+                     2. Builds admin_geo_code + location label from cascading picker.
+                     3. Creates Complaint (SUBMITTED) with session UCT hash + geo_point.
+                     4. AITriageOrchestrator runs ASR+VLM/OCR+classifier+Geo-NER.
+                     5. Spatial dedup/cluster within 200 m; compound split if needed.
+                     6. Dispatches SUBMITTED notification; renders submission result.
+   Alt / Exception : under-60% confidence -> CLARIFICATION_REQUIRED (UC-02);
+                     within-200 m match -> MERGED_DUPLICATE into master cluster.
+   Post-condition  : Complaint triaged, routed, citizen acknowledged.
+
+ UC-02 · Resolve Low-Confidence Clarification                [implements FR07]
+   Actor(s)        : Citizen; Modal AI Service
+   Pre-conditions  : TriageRun routing = CLARIFICATION_REQUIRED.
+   Main flow       : Citizen answers up to two bilingual clarifying questions ->
+                     text appended -> triage re-run -> routing finalized.
+   Post-condition  : Complaint routed with sufficient confidence.
+
+ UC-03 · Officer Acts on Seat Ticket                         [implements FR10, FR13, FR17, FR18]
+   Actor(s)        : GRO / Unit Supervisor
+   Pre-conditions  : OFFICER role; ticket in own/subordinate seat (seat isolation).
+   Main flow       : Choose action — assign_field | transfer | progress_update |
+                     procurement_hold | contest | arbitration_ruling — engine applies
+                     the transition; SHA-256 AuditLog appended; citizen notified.
+   Exception       : Out-of-seat ticket -> HTTP 403; transfer #3 -> ARBITRATION_LOCKED.
+   Post-condition  : Ticket advanced; ledger + notification recorded.
+
+ UC-04 · Field Worker Geo-Tagged Resolution                  [implements FR14]
+   Actor(s)        : Field Worker
+   Pre-conditions  : FIELD_WORKER role; ticket assigned to own seat.
+   Main flow       : Capture after-photo + GPS -> PostGIS distance within 100 m gate ->
+                     ResolutionReport created -> complaint RESOLVED_PENDING
+                     (admin_approval_status=PENDING) -> Field Worker confirmed; Command
+                     Admins + scoped Authority Officers alerted. Citizen NOT yet notified.
+   Exception       : Not own seat -> 403; distance over 100 m -> gate rejects.
+   Post-condition  : Completion report queued for approval (UC-05).
+
+ UC-05 · Approve / Rework Completion                         [implements FR15]
+   Actor(s)        : Command Admin  OR  Authority Officer (jurisdiction-bound)
+   Pre-conditions  : ResolutionReport.admin_approval_status = PENDING.
+   Main flow(approve): status->APPROVED (+approved_by/at) -> complaint->PENDING_CITIZEN_
+                     VERIFY -> AuditLog -> Citizen notified In-App+SMS+Email (UC-06).
+   Alt flow(rework)  : status->REWORK_REQUESTED -> complaint->IN_PROGRESS -> Field Worker
+                     notified.
+   Exception       : Citizen/Field Worker caller -> 403; Authority out of scope -> 403.
+   Post-condition  : Citizen invited to verify, or work returned for rework.
+
+ UC-06 · Two-Key Citizen Verification                        [implements FR16]
+   Actor(s)        : Citizen — owner only.
+   Pre-conditions  : PENDING_CITIZEN_VERIFY; requester owns citizen_uct_hash.
+   Main flow       : ACCEPTED -> CLOSED + immutable AuditLog. REJECTED -> reopened +
+                     auto-escalated (optional evidence upload).
+   Exception       : Non-owner -> 403; 72 h silence -> auto-close audit flag.
+   Post-condition  : Ticket closed or reopened/escalated.
+
+ UC-07 · Authority Jurisdiction Oversight                    [implements FR20]
+   Actor(s)        : Authority Officer; Super Admin.
+   Pre-conditions  : authority_tier + scope set.
+   Main flow       : Dashboard renders ONLY complaints matching the scope's Q filter
+                     (KPIs, urgency/agency breakdown, pending approvals, field updates).
+   Exception       : No scope -> empty set; cross-scope report -> 403 on review.
+   Post-condition  : Scoped oversight + in-jurisdiction approvals.
+
+ UC-08 · Declare Disaster Crisis Mode                        [implements FR22]
+   Actor(s)        : Command Admin; External ESB Agencies.
+   Pre-conditions  : COMMAND tier.
+   Main flow       : Toggle CrisisZone (PostGIS polygon) -> freeze routine P3/P4
+                     (DISASTER_SLA_SUSPENDED) -> stream P1 Life-Safety fast-lane
+                     dispatch -> H3 surge heatmap. Deactivate resumes frozen tickets.
+   Post-condition  : Crisis zone active/closed; fast-lane + ESB logs recorded.
+
+--------------------------------------------------------------------------------
+ 2.3  ACTIVITY DIAGRAM — END-TO-END GRIEVANCE LIFECYCLE
+--------------------------------------------------------------------------------
+ >>> GEMINI / CHATGPT PROMPT (paste to regenerate):
+ ----------------------------------------------------------------------------
+ "Draw a UML Activity Diagram for the Protikar grievance lifecycle. Start ->
+ Authenticate (FR01/FR02) -> Submit grievance and geo (FR03, status SUBMITTED) ->
+ AI Cognitive Triage (FR07) -> decision 'Confidence sufficient?' (No -> Ask
+ clarifying questions FR07 and loop back to triage; Yes -> continue) -> decision
+ 'Compound or duplicate? FR08' -> Seat routing (FR09, status ROUTED) -> decision
+ 'Vacant seat?' (Yes -> Fallback additional-charge then supervisor then HR alert)
+ -> Officer workspace (FR10, status IN_PROGRESS) -> Field geo-resolution with 100m
+ PostGIS gate (FR14) -> decision 'Distance within 100m?' (No -> retry) -> create
+ ResolutionReport (status RESOLVED_PENDING) -> decision 'Command/Authority review
+ FR15' (Rework -> back to field, status IN_PROGRESS; Approve -> status
+ PENDING_CITIZEN_VERIFY and notify citizen) -> decision 'Two-Key verdict FR16'
+ (ACCEPTED -> CLOSED + SHA-256 AuditLog FR21 -> End; REJECTED -> Reopen and
+ 4-tier escalate FR19, status REOPENED_REJECTED -> back to officer). Add a note:
+ cross-cutting SLA escalation FR19, disaster suspension FR22 and immutable audit
+ FR21 apply throughout."
+ ----------------------------------------------------------------------------
+
+ >>> DRAW.IO IMPORTABLE XML:
+ ----------------------------------------------------------------------------
+<mxfile host="app.diagrams.net">
+  <diagram name="Activity Diagram" id="activity">
+    <mxGraphModel dx="1000" dy="1200" grid="0" guides="1" tooltips="1" connect="1" arrows="1" fold="1" page="1" pageScale="1" pageWidth="900" pageHeight="1300" math="0" shadow="0">
+      <root>
+        <mxCell id="0"/>
+        <mxCell id="1" parent="0"/>
+        <mxCell id="n0" value="Start" style="ellipse;whiteSpace=wrap;html=1;fillColor=#d5e8d4;strokeColor=#82b366;" vertex="1" parent="1"><mxGeometry x="440" y="30" width="60" height="40" as="geometry"/></mxCell>
+        <mxCell id="n1" value="Authenticate (FR01 / FR02)" style="rounded=1;whiteSpace=wrap;html=1;fillColor=#dae8fc;strokeColor=#6c8ebf;" vertex="1" parent="1"><mxGeometry x="360" y="100" width="220" height="40" as="geometry"/></mxCell>
+        <mxCell id="n2" value="Submit grievance + geo (FR03) : SUBMITTED" style="rounded=1;whiteSpace=wrap;html=1;fillColor=#dae8fc;strokeColor=#6c8ebf;" vertex="1" parent="1"><mxGeometry x="360" y="170" width="220" height="40" as="geometry"/></mxCell>
+        <mxCell id="n3" value="AI Cognitive Triage (FR07)" style="rounded=1;whiteSpace=wrap;html=1;fillColor=#dae8fc;strokeColor=#6c8ebf;" vertex="1" parent="1"><mxGeometry x="360" y="240" width="220" height="40" as="geometry"/></mxCell>
+        <mxCell id="d1" value="Confidence sufficient?" style="rhombus;whiteSpace=wrap;html=1;fillColor=#ffe6cc;strokeColor=#d79b00;" vertex="1" parent="1"><mxGeometry x="380" y="310" width="180" height="70" as="geometry"/></mxCell>
+        <mxCell id="n4" value="Ask clarifying questions (FR07)" style="rounded=1;whiteSpace=wrap;html=1;fillColor=#fff2cc;strokeColor=#d6b656;" vertex="1" parent="1"><mxGeometry x="640" y="320" width="200" height="50" as="geometry"/></mxCell>
+        <mxCell id="d2" value="Compound or duplicate? (FR08)" style="rhombus;whiteSpace=wrap;html=1;fillColor=#ffe6cc;strokeColor=#d79b00;" vertex="1" parent="1"><mxGeometry x="380" y="410" width="180" height="70" as="geometry"/></mxCell>
+        <mxCell id="n4b" value="Split child tickets / merge Master Incident" style="rounded=1;whiteSpace=wrap;html=1;fillColor=#fff2cc;strokeColor=#d6b656;" vertex="1" parent="1"><mxGeometry x="640" y="420" width="200" height="50" as="geometry"/></mxCell>
+        <mxCell id="n5" value="Seat routing (FR09) : ROUTED" style="rounded=1;whiteSpace=wrap;html=1;fillColor=#dae8fc;strokeColor=#6c8ebf;" vertex="1" parent="1"><mxGeometry x="360" y="510" width="220" height="40" as="geometry"/></mxCell>
+        <mxCell id="d3" value="Vacant seat? (FR09)" style="rhombus;whiteSpace=wrap;html=1;fillColor=#ffe6cc;strokeColor=#d79b00;" vertex="1" parent="1"><mxGeometry x="380" y="580" width="180" height="70" as="geometry"/></mxCell>
+        <mxCell id="n6" value="Fallback: additional-charge, supervisor, HR alert" style="rounded=1;whiteSpace=wrap;html=1;fillColor=#fff2cc;strokeColor=#d6b656;" vertex="1" parent="1"><mxGeometry x="640" y="590" width="200" height="50" as="geometry"/></mxCell>
+        <mxCell id="n7" value="Officer workspace (FR10) : IN_PROGRESS" style="rounded=1;whiteSpace=wrap;html=1;fillColor=#dae8fc;strokeColor=#6c8ebf;" vertex="1" parent="1"><mxGeometry x="360" y="680" width="220" height="40" as="geometry"/></mxCell>
+        <mxCell id="n8" value="Field geo-resolution, 100m PostGIS gate (FR14)" style="rounded=1;whiteSpace=wrap;html=1;fillColor=#dae8fc;strokeColor=#6c8ebf;" vertex="1" parent="1"><mxGeometry x="360" y="745" width="220" height="45" as="geometry"/></mxCell>
+        <mxCell id="d4" value="Distance within 100m?" style="rhombus;whiteSpace=wrap;html=1;fillColor=#ffe6cc;strokeColor=#d79b00;" vertex="1" parent="1"><mxGeometry x="380" y="815" width="180" height="70" as="geometry"/></mxCell>
+        <mxCell id="n9" value="ResolutionReport : RESOLVED_PENDING" style="rounded=1;whiteSpace=wrap;html=1;fillColor=#dae8fc;strokeColor=#6c8ebf;" vertex="1" parent="1"><mxGeometry x="360" y="915" width="220" height="40" as="geometry"/></mxCell>
+        <mxCell id="d5" value="Command / Authority review? (FR15)" style="rhombus;whiteSpace=wrap;html=1;fillColor=#ffe6cc;strokeColor=#d79b00;" vertex="1" parent="1"><mxGeometry x="375" y="985" width="190" height="80" as="geometry"/></mxCell>
+        <mxCell id="n10" value="PENDING_CITIZEN_VERIFY : notify citizen" style="rounded=1;whiteSpace=wrap;html=1;fillColor=#dae8fc;strokeColor=#6c8ebf;" vertex="1" parent="1"><mxGeometry x="360" y="1095" width="220" height="40" as="geometry"/></mxCell>
+        <mxCell id="d6" value="Two-Key verdict? (FR16)" style="rhombus;whiteSpace=wrap;html=1;fillColor=#ffe6cc;strokeColor=#d79b00;" vertex="1" parent="1"><mxGeometry x="380" y="1165" width="180" height="70" as="geometry"/></mxCell>
+        <mxCell id="n11" value="CLOSED + SHA-256 AuditLog (FR21)" style="rounded=1;whiteSpace=wrap;html=1;fillColor=#d5e8d4;strokeColor=#82b366;" vertex="1" parent="1"><mxGeometry x="360" y="1265" width="220" height="40" as="geometry"/></mxCell>
+        <mxCell id="n12" value="Reopen + 4-tier escalate (FR19) : REOPENED_REJECTED" style="rounded=1;whiteSpace=wrap;html=1;fillColor=#f8cecc;strokeColor=#b85450;" vertex="1" parent="1"><mxGeometry x="640" y="1170" width="210" height="60" as="geometry"/></mxCell>
+        <mxCell id="nE" value="End" style="ellipse;whiteSpace=wrap;html=1;fillColor=#f8cecc;strokeColor=#b85450;" vertex="1" parent="1"><mxGeometry x="440" y="1335" width="60" height="40" as="geometry"/></mxCell>
+        <mxCell id="note" value="Cross-cutting (any time): SLA escalation FR19, disaster suspension FR22, immutable audit FR21." style="shape=note;whiteSpace=wrap;html=1;fillColor=#ffffcc;strokeColor=#999900;align=left;" vertex="1" parent="1"><mxGeometry x="40" y="700" width="230" height="70" as="geometry"/></mxCell>
+        <mxCell id="f1" style="endArrow=block;html=1;" edge="1" parent="1" source="n0" target="n1"><mxGeometry relative="1" as="geometry"/></mxCell>
+        <mxCell id="f2" style="endArrow=block;html=1;" edge="1" parent="1" source="n1" target="n2"><mxGeometry relative="1" as="geometry"/></mxCell>
+        <mxCell id="f3" style="endArrow=block;html=1;" edge="1" parent="1" source="n2" target="n3"><mxGeometry relative="1" as="geometry"/></mxCell>
+        <mxCell id="f4" style="endArrow=block;html=1;" edge="1" parent="1" source="n3" target="d1"><mxGeometry relative="1" as="geometry"/></mxCell>
+        <mxCell id="f5" value="No / clarify" style="endArrow=block;html=1;" edge="1" parent="1" source="d1" target="n4"><mxGeometry relative="1" as="geometry"/></mxCell>
+        <mxCell id="f6" style="endArrow=block;html=1;" edge="1" parent="1" source="n4" target="n3"><mxGeometry relative="1" as="geometry"/></mxCell>
+        <mxCell id="f7" value="Yes" style="endArrow=block;html=1;" edge="1" parent="1" source="d1" target="d2"><mxGeometry relative="1" as="geometry"/></mxCell>
+        <mxCell id="f8" value="Yes" style="endArrow=block;html=1;" edge="1" parent="1" source="d2" target="n4b"><mxGeometry relative="1" as="geometry"/></mxCell>
+        <mxCell id="f9" style="endArrow=block;html=1;" edge="1" parent="1" source="n4b" target="n5"><mxGeometry relative="1" as="geometry"/></mxCell>
+        <mxCell id="f10" value="No" style="endArrow=block;html=1;" edge="1" parent="1" source="d2" target="n5"><mxGeometry relative="1" as="geometry"/></mxCell>
+        <mxCell id="f11" style="endArrow=block;html=1;" edge="1" parent="1" source="n5" target="d3"><mxGeometry relative="1" as="geometry"/></mxCell>
+        <mxCell id="f12" value="Yes" style="endArrow=block;html=1;" edge="1" parent="1" source="d3" target="n6"><mxGeometry relative="1" as="geometry"/></mxCell>
+        <mxCell id="f13" style="endArrow=block;html=1;" edge="1" parent="1" source="n6" target="n7"><mxGeometry relative="1" as="geometry"/></mxCell>
+        <mxCell id="f14" value="No" style="endArrow=block;html=1;" edge="1" parent="1" source="d3" target="n7"><mxGeometry relative="1" as="geometry"/></mxCell>
+        <mxCell id="f15" style="endArrow=block;html=1;" edge="1" parent="1" source="n7" target="n8"><mxGeometry relative="1" as="geometry"/></mxCell>
+        <mxCell id="f16" style="endArrow=block;html=1;" edge="1" parent="1" source="n8" target="d4"><mxGeometry relative="1" as="geometry"/></mxCell>
+        <mxCell id="f17" value="No / retry" style="endArrow=block;html=1;exitX=0;exitY=0.5;entryX=0;entryY=0.5;" edge="1" parent="1" source="d4" target="n8"><mxGeometry relative="1" as="geometry"/></mxCell>
+        <mxCell id="f18" value="Yes" style="endArrow=block;html=1;" edge="1" parent="1" source="d4" target="n9"><mxGeometry relative="1" as="geometry"/></mxCell>
+        <mxCell id="f19" style="endArrow=block;html=1;" edge="1" parent="1" source="n9" target="d5"><mxGeometry relative="1" as="geometry"/></mxCell>
+        <mxCell id="f20" value="Rework" style="endArrow=block;html=1;exitX=0;exitY=0.5;" edge="1" parent="1" source="d5" target="n8"><mxGeometry relative="1" as="geometry"/></mxCell>
+        <mxCell id="f21" value="Approve" style="endArrow=block;html=1;" edge="1" parent="1" source="d5" target="n10"><mxGeometry relative="1" as="geometry"/></mxCell>
+        <mxCell id="f22" style="endArrow=block;html=1;" edge="1" parent="1" source="n10" target="d6"><mxGeometry relative="1" as="geometry"/></mxCell>
+        <mxCell id="f23" value="ACCEPTED" style="endArrow=block;html=1;" edge="1" parent="1" source="d6" target="n11"><mxGeometry relative="1" as="geometry"/></mxCell>
+        <mxCell id="f24" value="REJECTED" style="endArrow=block;html=1;" edge="1" parent="1" source="d6" target="n12"><mxGeometry relative="1" as="geometry"/></mxCell>
+        <mxCell id="f25" style="endArrow=block;html=1;" edge="1" parent="1" source="n11" target="nE"><mxGeometry relative="1" as="geometry"/></mxCell>
+        <mxCell id="f26" value="back to officer" style="endArrow=block;html=1;" edge="1" parent="1" source="n12" target="n7"><mxGeometry relative="1" as="geometry"/></mxCell>
+      </root>
+    </mxGraphModel>
+  </diagram>
+</mxfile>
+ ----------------------------------------------------------------------------
+
+--------------------------------------------------------------------------------
+ 2.4  SEQUENCE DIAGRAM — SUBMIT to TRIAGE to RESOLVE to APPROVE to VERIFY to CLOSE
+--------------------------------------------------------------------------------
+ Lifelines: Citizen, Field Worker, Command/Authority, PortalViews (Django),
+ WorkflowEngine, AITriageOrchestrator, Modal AI Service, DB (models), Notifier.
+
+ >>> GEMINI / CHATGPT PROMPT (paste to regenerate):
+ ----------------------------------------------------------------------------
+ "Draw a UML Sequence Diagram with lifelines Citizen, Field Worker,
+ Command/Authority, PortalViews, WorkflowEngine, AITriageOrchestrator, Modal AI
+ Service, DB, Notifier. Messages in order: Citizen->PortalViews POST /htmx/submit/;
+ PortalViews->DB create Complaint(SUBMITTED); PortalViews->AITriageOrchestrator
+ process_complaint(); AITriageOrchestrator->Modal AI Service analyze(); Modal AI
+ Service-->AITriageOrchestrator predictions/urgency/geo; AITriageOrchestrator->DB
+ save TriageRun; PortalViews->DB TicketAssignment to seat (ROUTED);
+ PortalViews->Notifier dispatch SUBMITTED; PortalViews-->Citizen submission result;
+ Field Worker->PortalViews POST field/submit-resolution (photo+GPS);
+ PortalViews->WorkflowEngine submit_resolution_for_verification();
+ WorkflowEngine->DB ResolutionReport(PENDING) with 100m gate; PortalViews->DB
+ status=RESOLVED_PENDING + AuditLog; PortalViews->Notifier notify Field Worker +
+ Command + Authority; Command/Authority->PortalViews POST resolution review
+ approve; PortalViews->DB APPROVED + status=PENDING_CITIZEN_VERIFY + AuditLog;
+ PortalViews->Notifier notify Citizen In-App+SMS+Email; Citizen->PortalViews POST
+ two-key verdict ACCEPTED; PortalViews->WorkflowEngine record_citizen_verdict;
+ WorkflowEngine->DB status=CLOSED + SHA-256 AuditLog."
+ ----------------------------------------------------------------------------
+
+ >>> DRAW.IO IMPORTABLE XML:
+ ----------------------------------------------------------------------------
+<mxfile host="app.diagrams.net">
+  <diagram name="Sequence Diagram" id="sequence">
+    <mxGraphModel dx="1400" dy="860" grid="0" guides="1" tooltips="1" connect="1" arrows="1" fold="1" page="1" pageScale="1" pageWidth="1700" pageHeight="900" math="0" shadow="0">
+      <root>
+        <mxCell id="0"/>
+        <mxCell id="1" parent="0"/>
+        <mxCell id="L1" value="Citizen" style="shape=umlLifeline;perimeter=lifelinePerimeter;container=1;collapsible=0;recursiveResize=0;html=1;fillColor=#dae8fc;strokeColor=#6c8ebf;" vertex="1" parent="1"><mxGeometry x="40" y="40" width="120" height="800" as="geometry"/></mxCell>
+        <mxCell id="L2" value="Field Worker" style="shape=umlLifeline;perimeter=lifelinePerimeter;container=1;collapsible=0;recursiveResize=0;html=1;fillColor=#dae8fc;strokeColor=#6c8ebf;" vertex="1" parent="1"><mxGeometry x="220" y="40" width="120" height="800" as="geometry"/></mxCell>
+        <mxCell id="L3" value="Command / Authority" style="shape=umlLifeline;perimeter=lifelinePerimeter;container=1;collapsible=0;recursiveResize=0;html=1;fillColor=#dae8fc;strokeColor=#6c8ebf;" vertex="1" parent="1"><mxGeometry x="400" y="40" width="120" height="800" as="geometry"/></mxCell>
+        <mxCell id="L4" value="PortalViews" style="shape=umlLifeline;perimeter=lifelinePerimeter;container=1;collapsible=0;recursiveResize=0;html=1;fillColor=#d5e8d4;strokeColor=#82b366;" vertex="1" parent="1"><mxGeometry x="580" y="40" width="120" height="800" as="geometry"/></mxCell>
+        <mxCell id="L5" value="WorkflowEngine" style="shape=umlLifeline;perimeter=lifelinePerimeter;container=1;collapsible=0;recursiveResize=0;html=1;fillColor=#d5e8d4;strokeColor=#82b366;" vertex="1" parent="1"><mxGeometry x="760" y="40" width="120" height="800" as="geometry"/></mxCell>
+        <mxCell id="L6" value="AITriageOrchestrator" style="shape=umlLifeline;perimeter=lifelinePerimeter;container=1;collapsible=0;recursiveResize=0;html=1;fillColor=#d5e8d4;strokeColor=#82b366;" vertex="1" parent="1"><mxGeometry x="940" y="40" width="120" height="800" as="geometry"/></mxCell>
+        <mxCell id="L7" value="Modal AI Service" style="shape=umlLifeline;perimeter=lifelinePerimeter;container=1;collapsible=0;recursiveResize=0;html=1;fillColor=#ffe6cc;strokeColor=#d79b00;" vertex="1" parent="1"><mxGeometry x="1120" y="40" width="120" height="800" as="geometry"/></mxCell>
+        <mxCell id="L8" value="DB" style="shape=umlLifeline;perimeter=lifelinePerimeter;container=1;collapsible=0;recursiveResize=0;html=1;fillColor=#f5f5f5;strokeColor=#666666;" vertex="1" parent="1"><mxGeometry x="1300" y="40" width="120" height="800" as="geometry"/></mxCell>
+        <mxCell id="L9" value="Notifier" style="shape=umlLifeline;perimeter=lifelinePerimeter;container=1;collapsible=0;recursiveResize=0;html=1;fillColor=#fff2cc;strokeColor=#d6b656;" vertex="1" parent="1"><mxGeometry x="1480" y="40" width="120" height="800" as="geometry"/></mxCell>
+        <mxCell id="m1" value="POST /htmx/submit/" style="html=1;endArrow=block;fontSize=10;" edge="1" parent="1"><mxGeometry relative="1" as="geometry"><mxPoint x="100" y="130" as="sourcePoint"/><mxPoint x="640" y="130" as="targetPoint"/></mxGeometry></mxCell>
+        <mxCell id="m2" value="create Complaint(SUBMITTED)" style="html=1;endArrow=block;fontSize=10;" edge="1" parent="1"><mxGeometry relative="1" as="geometry"><mxPoint x="640" y="165" as="sourcePoint"/><mxPoint x="1360" y="165" as="targetPoint"/></mxGeometry></mxCell>
+        <mxCell id="m3" value="process_complaint()" style="html=1;endArrow=block;fontSize=10;" edge="1" parent="1"><mxGeometry relative="1" as="geometry"><mxPoint x="640" y="200" as="sourcePoint"/><mxPoint x="1000" y="200" as="targetPoint"/></mxGeometry></mxCell>
+        <mxCell id="m4" value="analyze()" style="html=1;endArrow=block;fontSize=10;" edge="1" parent="1"><mxGeometry relative="1" as="geometry"><mxPoint x="1000" y="235" as="sourcePoint"/><mxPoint x="1180" y="235" as="targetPoint"/></mxGeometry></mxCell>
+        <mxCell id="m5" value="predictions, urgency, geo" style="html=1;endArrow=open;dashed=1;fontSize=10;" edge="1" parent="1"><mxGeometry relative="1" as="geometry"><mxPoint x="1180" y="270" as="sourcePoint"/><mxPoint x="1000" y="270" as="targetPoint"/></mxGeometry></mxCell>
+        <mxCell id="m6" value="save TriageRun" style="html=1;endArrow=block;fontSize=10;" edge="1" parent="1"><mxGeometry relative="1" as="geometry"><mxPoint x="1000" y="305" as="sourcePoint"/><mxPoint x="1360" y="305" as="targetPoint"/></mxGeometry></mxCell>
+        <mxCell id="m7" value="TicketAssignment to seat (ROUTED)" style="html=1;endArrow=block;fontSize=10;" edge="1" parent="1"><mxGeometry relative="1" as="geometry"><mxPoint x="640" y="340" as="sourcePoint"/><mxPoint x="1360" y="340" as="targetPoint"/></mxGeometry></mxCell>
+        <mxCell id="m8" value="dispatch SUBMITTED" style="html=1;endArrow=block;fontSize=10;" edge="1" parent="1"><mxGeometry relative="1" as="geometry"><mxPoint x="640" y="375" as="sourcePoint"/><mxPoint x="1540" y="375" as="targetPoint"/></mxGeometry></mxCell>
+        <mxCell id="m9" value="submission result" style="html=1;endArrow=open;dashed=1;fontSize=10;" edge="1" parent="1"><mxGeometry relative="1" as="geometry"><mxPoint x="640" y="410" as="sourcePoint"/><mxPoint x="100" y="410" as="targetPoint"/></mxGeometry></mxCell>
+        <mxCell id="m10" value="POST field/submit-resolution (photo+GPS)" style="html=1;endArrow=block;fontSize=10;" edge="1" parent="1"><mxGeometry relative="1" as="geometry"><mxPoint x="280" y="450" as="sourcePoint"/><mxPoint x="640" y="450" as="targetPoint"/></mxGeometry></mxCell>
+        <mxCell id="m11" value="submit_resolution_for_verification()" style="html=1;endArrow=block;fontSize=10;" edge="1" parent="1"><mxGeometry relative="1" as="geometry"><mxPoint x="640" y="485" as="sourcePoint"/><mxPoint x="820" y="485" as="targetPoint"/></mxGeometry></mxCell>
+        <mxCell id="m12" value="ResolutionReport(PENDING), 100m gate" style="html=1;endArrow=block;fontSize=10;" edge="1" parent="1"><mxGeometry relative="1" as="geometry"><mxPoint x="820" y="520" as="sourcePoint"/><mxPoint x="1360" y="520" as="targetPoint"/></mxGeometry></mxCell>
+        <mxCell id="m13" value="status=RESOLVED_PENDING + AuditLog" style="html=1;endArrow=block;fontSize=10;" edge="1" parent="1"><mxGeometry relative="1" as="geometry"><mxPoint x="640" y="555" as="sourcePoint"/><mxPoint x="1360" y="555" as="targetPoint"/></mxGeometry></mxCell>
+        <mxCell id="m14" value="notify Field Worker + Command + Authority" style="html=1;endArrow=block;fontSize=10;" edge="1" parent="1"><mxGeometry relative="1" as="geometry"><mxPoint x="640" y="590" as="sourcePoint"/><mxPoint x="1540" y="590" as="targetPoint"/></mxGeometry></mxCell>
+        <mxCell id="m15" value="POST resolution review: approve" style="html=1;endArrow=block;fontSize=10;" edge="1" parent="1"><mxGeometry relative="1" as="geometry"><mxPoint x="460" y="630" as="sourcePoint"/><mxPoint x="640" y="630" as="targetPoint"/></mxGeometry></mxCell>
+        <mxCell id="m16" value="APPROVED; status=PENDING_CITIZEN_VERIFY; AuditLog" style="html=1;endArrow=block;fontSize=10;" edge="1" parent="1"><mxGeometry relative="1" as="geometry"><mxPoint x="640" y="665" as="sourcePoint"/><mxPoint x="1360" y="665" as="targetPoint"/></mxGeometry></mxCell>
+        <mxCell id="m17" value="notify Citizen In-App + SMS + Email" style="html=1;endArrow=block;fontSize=10;" edge="1" parent="1"><mxGeometry relative="1" as="geometry"><mxPoint x="640" y="700" as="sourcePoint"/><mxPoint x="1540" y="700" as="targetPoint"/></mxGeometry></mxCell>
+        <mxCell id="m18" value="POST two-key verdict=ACCEPTED" style="html=1;endArrow=block;fontSize=10;" edge="1" parent="1"><mxGeometry relative="1" as="geometry"><mxPoint x="100" y="735" as="sourcePoint"/><mxPoint x="640" y="735" as="targetPoint"/></mxGeometry></mxCell>
+        <mxCell id="m19" value="record_citizen_verdict(ACCEPTED)" style="html=1;endArrow=block;fontSize=10;" edge="1" parent="1"><mxGeometry relative="1" as="geometry"><mxPoint x="640" y="770" as="sourcePoint"/><mxPoint x="820" y="770" as="targetPoint"/></mxGeometry></mxCell>
+        <mxCell id="m20" value="status=CLOSED + SHA-256 AuditLog" style="html=1;endArrow=block;fontSize=10;" edge="1" parent="1"><mxGeometry relative="1" as="geometry"><mxPoint x="820" y="805" as="sourcePoint"/><mxPoint x="1360" y="805" as="targetPoint"/></mxGeometry></mxCell>
+      </root>
+    </mxGraphModel>
+  </diagram>
+</mxfile>
+ ----------------------------------------------------------------------------
+
+--------------------------------------------------------------------------------
+ 2.5  CLASS DIAGRAM  (Django models + relationships, grounded in D.5)
+--------------------------------------------------------------------------------
+ >>> GEMINI / CHATGPT PROMPT (paste to regenerate):
+ ----------------------------------------------------------------------------
+ "Draw a UML Class Diagram for the Protikar Django models grouped by app.
+ accounts: User(id PK, account_type, authority_tier, is_whistleblower),
+ CitizenProfile(profile_id PK, unified_citizen_token, strike_count),
+ MobileOTPChallenge, WhistleblowerVaultRecord. complaints: Complaint(complaint_id
+ PK, status, urgency_tier, transfer_count<=2, geo_point, admin_geo_code,
+ parent_case/master_cluster self-FK), TicketAssignment, ResolutionReport(citizen_
+ verdict, admin_approval_status, approved_by->User), AuditLog(sequence_no,
+ previous_hash, current_hash; immutable), ComplaintProgressUpdate,
+ CitizenNotification(channel, event_type). organogram: DoptorOffice, DoptorSeat
+ (parent_seat/additional_charge self-FK), DoptorVacancyAlert, ServiceAreaPolygon.
+ workflow: WorkflowTracker(O2O Complaint), CapitalMilestone, ArbitrationCase(O2O),
+ EscalationEvent, DDCCAgendaItem. ai_triage: TriageRun, SubTicketDependency,
+ MasterIncidentSubscription. disaster: CrisisZone, EmergencyCommandDispatch. esb:
+ AgencyEndpoint, ESBDeliveryLog, OmnichannelIntakeRecord. Relations: User 1--1
+ CitizenProfile; Complaint 1--* TicketAssignment, ResolutionReport, AuditLog,
+ ComplaintProgressUpdate, CitizenNotification, CapitalMilestone, EscalationEvent,
+ DDCCAgendaItem, TriageRun; Complaint 1--1 WorkflowTracker and ArbitrationCase;
+ DoptorOffice 1--* DoptorSeat; DoptorSeat 1--* DoptorVacancyAlert;
+ ServiceAreaPolygon 1--* CrisisZone; CrisisZone 1--* EmergencyCommandDispatch;
+ EscalationEvent 1--* DDCCAgendaItem; ResolutionReport *--1 User (approved_by)."
+ ----------------------------------------------------------------------------
+
+ >>> DRAW.IO IMPORTABLE XML:
+ ----------------------------------------------------------------------------
+<mxfile host="app.diagrams.net">
+  <diagram name="Class Diagram" id="classdiagram">
+    <mxGraphModel dx="1600" dy="1000" grid="0" guides="1" tooltips="1" connect="1" arrows="1" fold="1" page="1" pageScale="1" pageWidth="2000" pageHeight="1000" math="0" shadow="0">
+      <root>
+        <mxCell id="0"/>
+        <mxCell id="1" parent="0"/>
+        <mxCell id="C_User" value="User {accounts_user}" style="swimlane;fontStyle=1;childLayout=stackLayout;startSize=26;horizontalStack=0;resizeParent=1;resizeParentMax=0;collapsible=1;fillColor=#dae8fc;strokeColor=#6c8ebf;" vertex="1" parent="1"><mxGeometry x="40" y="40" width="230" height="110" as="geometry"/></mxCell>
+        <mxCell id="C_User_1" value="id : UUID (PK)" style="text;align=left;spacingLeft=6;fontSize=10;" vertex="1" parent="C_User"><mxGeometry y="26" width="230" height="20" as="geometry"/></mxCell>
+        <mxCell id="C_User_2" value="account_type : enum" style="text;align=left;spacingLeft=6;fontSize=10;" vertex="1" parent="C_User"><mxGeometry y="46" width="230" height="20" as="geometry"/></mxCell>
+        <mxCell id="C_User_3" value="authority_tier / authority_scope_code" style="text;align=left;spacingLeft=6;fontSize=10;" vertex="1" parent="C_User"><mxGeometry y="66" width="230" height="20" as="geometry"/></mxCell>
+        <mxCell id="C_User_4" value="is_whistleblower / doptor_seat_id" style="text;align=left;spacingLeft=6;fontSize=10;" vertex="1" parent="C_User"><mxGeometry y="86" width="230" height="20" as="geometry"/></mxCell>
+        <mxCell id="C_CitProf" value="CitizenProfile {accounts_citizen_profile}" style="swimlane;fontStyle=1;childLayout=stackLayout;startSize=26;horizontalStack=0;resizeParent=1;collapsible=1;fillColor=#dae8fc;strokeColor=#6c8ebf;" vertex="1" parent="1"><mxGeometry x="40" y="180" width="230" height="90" as="geometry"/></mxCell>
+        <mxCell id="C_CitProf_1" value="profile_id : UUID (PK)" style="text;align=left;spacingLeft=6;fontSize=10;" vertex="1" parent="C_CitProf"><mxGeometry y="26" width="230" height="20" as="geometry"/></mxCell>
+        <mxCell id="C_CitProf_2" value="unified_citizen_token / public_hash" style="text;align=left;spacingLeft=6;fontSize=10;" vertex="1" parent="C_CitProf"><mxGeometry y="46" width="230" height="20" as="geometry"/></mxCell>
+        <mxCell id="C_CitProf_3" value="credibility_score / strike_count" style="text;align=left;spacingLeft=6;fontSize=10;" vertex="1" parent="C_CitProf"><mxGeometry y="66" width="230" height="20" as="geometry"/></mxCell>
+        <mxCell id="C_OTP" value="MobileOTPChallenge {accounts_mobile_otp_challenge}" style="swimlane;fontStyle=1;childLayout=stackLayout;startSize=26;horizontalStack=0;collapsible=1;fillColor=#dae8fc;strokeColor=#6c8ebf;" vertex="1" parent="1"><mxGeometry x="40" y="300" width="230" height="70" as="geometry"/></mxCell>
+        <mxCell id="C_OTP_1" value="challenge_id : UUID (PK)" style="text;align=left;spacingLeft=6;fontSize=10;" vertex="1" parent="C_OTP"><mxGeometry y="26" width="230" height="20" as="geometry"/></mxCell>
+        <mxCell id="C_OTP_2" value="phone_number / otp_hash / purpose" style="text;align=left;spacingLeft=6;fontSize=10;" vertex="1" parent="C_OTP"><mxGeometry y="46" width="230" height="20" as="geometry"/></mxCell>
+        <mxCell id="C_Vault" value="WhistleblowerVaultRecord {accounts_whistleblower_vault_record}" style="swimlane;fontStyle=1;childLayout=stackLayout;startSize=26;horizontalStack=0;collapsible=1;fillColor=#dae8fc;strokeColor=#6c8ebf;" vertex="1" parent="1"><mxGeometry x="40" y="400" width="230" height="90" as="geometry"/></mxCell>
+        <mxCell id="C_Vault_1" value="record_id : UUID (PK)" style="text;align=left;spacingLeft=6;fontSize=10;" vertex="1" parent="C_Vault"><mxGeometry y="26" width="230" height="20" as="geometry"/></mxCell>
+        <mxCell id="C_Vault_2" value="complaint_id / wrapped_dek" style="text;align=left;spacingLeft=6;fontSize=10;" vertex="1" parent="C_Vault"><mxGeometry y="46" width="230" height="20" as="geometry"/></mxCell>
+        <mxCell id="C_Vault_3" value="encrypted_payload (AES-256-GCM)" style="text;align=left;spacingLeft=6;fontSize=10;" vertex="1" parent="C_Vault"><mxGeometry y="66" width="230" height="20" as="geometry"/></mxCell>
+        <mxCell id="C_Cmp" value="Complaint {complaints_complaint}" style="swimlane;fontStyle=1;childLayout=stackLayout;startSize=26;horizontalStack=0;collapsible=1;fillColor=#ffe6cc;strokeColor=#d79b00;" vertex="1" parent="1"><mxGeometry x="330" y="40" width="250" height="170" as="geometry"/></mxCell>
+        <mxCell id="C_Cmp_1" value="complaint_id : UUID (PK)" style="text;align=left;spacingLeft=6;fontSize=10;" vertex="1" parent="C_Cmp"><mxGeometry y="26" width="250" height="20" as="geometry"/></mxCell>
+        <mxCell id="C_Cmp_2" value="status : enum (D.3)" style="text;align=left;spacingLeft=6;fontSize=10;" vertex="1" parent="C_Cmp"><mxGeometry y="46" width="250" height="20" as="geometry"/></mxCell>
+        <mxCell id="C_Cmp_3" value="urgency_tier : P1-P4" style="text;align=left;spacingLeft=6;fontSize=10;" vertex="1" parent="C_Cmp"><mxGeometry y="66" width="250" height="20" as="geometry"/></mxCell>
+        <mxCell id="C_Cmp_4" value="transfer_count &lt;= 2" style="text;align=left;spacingLeft=6;fontSize=10;" vertex="1" parent="C_Cmp"><mxGeometry y="86" width="250" height="20" as="geometry"/></mxCell>
+        <mxCell id="C_Cmp_5" value="geo_point : Point(4326) / admin_geo_code" style="text;align=left;spacingLeft=6;fontSize=10;" vertex="1" parent="C_Cmp"><mxGeometry y="106" width="250" height="20" as="geometry"/></mxCell>
+        <mxCell id="C_Cmp_6" value="parent_case / master_cluster (self-FK)" style="text;align=left;spacingLeft=6;fontSize=10;" vertex="1" parent="C_Cmp"><mxGeometry y="126" width="250" height="20" as="geometry"/></mxCell>
+        <mxCell id="C_Cmp_7" value="citizen_uct_hash / is_anonymous" style="text;align=left;spacingLeft=6;fontSize=10;" vertex="1" parent="C_Cmp"><mxGeometry y="146" width="250" height="20" as="geometry"/></mxCell>
+        <mxCell id="C_Tkt" value="TicketAssignment {complaints_ticket_assignment}" style="swimlane;fontStyle=1;childLayout=stackLayout;startSize=26;horizontalStack=0;collapsible=1;fillColor=#ffe6cc;strokeColor=#d79b00;" vertex="1" parent="1"><mxGeometry x="330" y="240" width="250" height="90" as="geometry"/></mxCell>
+        <mxCell id="C_Tkt_1" value="assignment_id : UUID (PK)" style="text;align=left;spacingLeft=6;fontSize=10;" vertex="1" parent="C_Tkt"><mxGeometry y="26" width="250" height="20" as="geometry"/></mxCell>
+        <mxCell id="C_Tkt_2" value="doptor_office_id / doptor_seat_id" style="text;align=left;spacingLeft=6;fontSize=10;" vertex="1" parent="C_Tkt"><mxGeometry y="46" width="250" height="20" as="geometry"/></mxCell>
+        <mxCell id="C_Tkt_3" value="role_level / is_active" style="text;align=left;spacingLeft=6;fontSize=10;" vertex="1" parent="C_Tkt"><mxGeometry y="66" width="250" height="20" as="geometry"/></mxCell>
+        <mxCell id="C_Res" value="ResolutionReport {complaints_resolution_report}" style="swimlane;fontStyle=1;childLayout=stackLayout;startSize=26;horizontalStack=0;collapsible=1;fillColor=#ffe6cc;strokeColor=#d79b00;" vertex="1" parent="1"><mxGeometry x="330" y="360" width="250" height="110" as="geometry"/></mxCell>
+        <mxCell id="C_Res_1" value="report_id : UUID (PK)" style="text;align=left;spacingLeft=6;fontSize=10;" vertex="1" parent="C_Res"><mxGeometry y="26" width="250" height="20" as="geometry"/></mxCell>
+        <mxCell id="C_Res_2" value="gps_verified_dist_m (100m gate)" style="text;align=left;spacingLeft=6;fontSize=10;" vertex="1" parent="C_Res"><mxGeometry y="46" width="250" height="20" as="geometry"/></mxCell>
+        <mxCell id="C_Res_3" value="citizen_verdict : enum" style="text;align=left;spacingLeft=6;fontSize=10;" vertex="1" parent="C_Res"><mxGeometry y="66" width="250" height="20" as="geometry"/></mxCell>
+        <mxCell id="C_Res_4" value="admin_approval_status / approved_by (FK User)" style="text;align=left;spacingLeft=6;fontSize=10;" vertex="1" parent="C_Res"><mxGeometry y="86" width="250" height="20" as="geometry"/></mxCell>
+        <mxCell id="C_Aud" value="AuditLog {complaints_audit_log} (immutable)" style="swimlane;fontStyle=1;childLayout=stackLayout;startSize=26;horizontalStack=0;collapsible=1;fillColor=#f8cecc;strokeColor=#b85450;" vertex="1" parent="1"><mxGeometry x="330" y="500" width="250" height="110" as="geometry"/></mxCell>
+        <mxCell id="C_Aud_1" value="log_id : UUID (PK)" style="text;align=left;spacingLeft=6;fontSize=10;" vertex="1" parent="C_Aud"><mxGeometry y="26" width="250" height="20" as="geometry"/></mxCell>
+        <mxCell id="C_Aud_2" value="sequence_no (monotonic)" style="text;align=left;spacingLeft=6;fontSize=10;" vertex="1" parent="C_Aud"><mxGeometry y="46" width="250" height="20" as="geometry"/></mxCell>
+        <mxCell id="C_Aud_3" value="previous_hash / current_hash (SHA-256)" style="text;align=left;spacingLeft=6;fontSize=10;" vertex="1" parent="C_Aud"><mxGeometry y="66" width="250" height="20" as="geometry"/></mxCell>
+        <mxCell id="C_Aud_4" value="+verify_chain()" style="text;align=left;spacingLeft=6;fontSize=10;fontStyle=2;" vertex="1" parent="C_Aud"><mxGeometry y="86" width="250" height="20" as="geometry"/></mxCell>
+        <mxCell id="C_Prog" value="ComplaintProgressUpdate {complaints_progress_update}" style="swimlane;fontStyle=1;childLayout=stackLayout;startSize=26;horizontalStack=0;collapsible=1;fillColor=#ffe6cc;strokeColor=#d79b00;" vertex="1" parent="1"><mxGeometry x="330" y="640" width="250" height="70" as="geometry"/></mxCell>
+        <mxCell id="C_Prog_1" value="update_id : UUID (PK)" style="text;align=left;spacingLeft=6;fontSize=10;" vertex="1" parent="C_Prog"><mxGeometry y="26" width="250" height="20" as="geometry"/></mxCell>
+        <mxCell id="C_Prog_2" value="officer_seat_id / message" style="text;align=left;spacingLeft=6;fontSize=10;" vertex="1" parent="C_Prog"><mxGeometry y="46" width="250" height="20" as="geometry"/></mxCell>
+        <mxCell id="C_Not" value="CitizenNotification {complaints_citizen_notification}" style="swimlane;fontStyle=1;childLayout=stackLayout;startSize=26;horizontalStack=0;collapsible=1;fillColor=#ffe6cc;strokeColor=#d79b00;" vertex="1" parent="1"><mxGeometry x="330" y="740" width="250" height="90" as="geometry"/></mxCell>
+        <mxCell id="C_Not_1" value="notification_id : UUID (PK)" style="text;align=left;spacingLeft=6;fontSize=10;" vertex="1" parent="C_Not"><mxGeometry y="26" width="250" height="20" as="geometry"/></mxCell>
+        <mxCell id="C_Not_2" value="channel : IN_APP/SMS/PUSH" style="text;align=left;spacingLeft=6;fontSize=10;" vertex="1" parent="C_Not"><mxGeometry y="46" width="250" height="20" as="geometry"/></mxCell>
+        <mxCell id="C_Not_3" value="event_type / is_read / user (FK)" style="text;align=left;spacingLeft=6;fontSize=10;" vertex="1" parent="C_Not"><mxGeometry y="66" width="250" height="20" as="geometry"/></mxCell>
+        <mxCell id="C_Off" value="DoptorOffice {organogram_doptor_office}" style="swimlane;fontStyle=1;childLayout=stackLayout;startSize=26;horizontalStack=0;collapsible=1;fillColor=#d5e8d4;strokeColor=#82b366;" vertex="1" parent="1"><mxGeometry x="640" y="40" width="240" height="70" as="geometry"/></mxCell>
+        <mxCell id="C_Off_1" value="office_id : UUID (PK)" style="text;align=left;spacingLeft=6;fontSize=10;" vertex="1" parent="C_Off"><mxGeometry y="26" width="240" height="20" as="geometry"/></mxCell>
+        <mxCell id="C_Off_2" value="office_layer / bbs_geo_code / parent_office" style="text;align=left;spacingLeft=6;fontSize=10;" vertex="1" parent="C_Off"><mxGeometry y="46" width="240" height="20" as="geometry"/></mxCell>
+        <mxCell id="C_Seat" value="DoptorSeat {organogram_doptor_seat}" style="swimlane;fontStyle=1;childLayout=stackLayout;startSize=26;horizontalStack=0;collapsible=1;fillColor=#d5e8d4;strokeColor=#82b366;" vertex="1" parent="1"><mxGeometry x="640" y="150" width="240" height="90" as="geometry"/></mxCell>
+        <mxCell id="C_Seat_1" value="seat_id : UUID (PK)" style="text;align=left;spacingLeft=6;fontSize=10;" vertex="1" parent="C_Seat"><mxGeometry y="26" width="240" height="20" as="geometry"/></mxCell>
+        <mxCell id="C_Seat_2" value="doptor_seat_id / role_level / is_vacant" style="text;align=left;spacingLeft=6;fontSize=10;" vertex="1" parent="C_Seat"><mxGeometry y="46" width="240" height="20" as="geometry"/></mxCell>
+        <mxCell id="C_Seat_3" value="parent_seat / additional_charge_seat (self-FK)" style="text;align=left;spacingLeft=6;fontSize=10;" vertex="1" parent="C_Seat"><mxGeometry y="66" width="240" height="20" as="geometry"/></mxCell>
+        <mxCell id="C_Vac" value="DoptorVacancyAlert {organogram_doptor_vacancy_alert}" style="swimlane;fontStyle=1;childLayout=stackLayout;startSize=26;horizontalStack=0;collapsible=1;fillColor=#d5e8d4;strokeColor=#82b366;" vertex="1" parent="1"><mxGeometry x="640" y="280" width="240" height="70" as="geometry"/></mxCell>
+        <mxCell id="C_Vac_1" value="alert_id : UUID (PK)" style="text;align=left;spacingLeft=6;fontSize=10;" vertex="1" parent="C_Vac"><mxGeometry y="26" width="240" height="20" as="geometry"/></mxCell>
+        <mxCell id="C_Vac_2" value="fallback_tier / hr_dispatch_status" style="text;align=left;spacingLeft=6;fontSize=10;" vertex="1" parent="C_Vac"><mxGeometry y="46" width="240" height="20" as="geometry"/></mxCell>
+        <mxCell id="C_SAP" value="ServiceAreaPolygon {organogram_service_area_polygon}" style="swimlane;fontStyle=1;childLayout=stackLayout;startSize=26;horizontalStack=0;collapsible=1;fillColor=#d5e8d4;strokeColor=#82b366;" vertex="1" parent="1"><mxGeometry x="640" y="390" width="240" height="70" as="geometry"/></mxCell>
+        <mxCell id="C_SAP_1" value="area_id : UUID (PK)" style="text;align=left;spacingLeft=6;fontSize=10;" vertex="1" parent="C_SAP"><mxGeometry y="26" width="240" height="20" as="geometry"/></mxCell>
+        <mxCell id="C_SAP_2" value="zone_type / geom : MultiPolygon(4326)" style="text;align=left;spacingLeft=6;fontSize=10;" vertex="1" parent="C_SAP"><mxGeometry y="46" width="240" height="20" as="geometry"/></mxCell>
+        <mxCell id="C_WT" value="WorkflowTracker {workflow_tracker}" style="swimlane;fontStyle=1;childLayout=stackLayout;startSize=26;horizontalStack=0;collapsible=1;fillColor=#e1d5e7;strokeColor=#9673a6;" vertex="1" parent="1"><mxGeometry x="920" y="40" width="240" height="70" as="geometry"/></mxCell>
+        <mxCell id="C_WT_1" value="tracker_id : UUID (PK)" style="text;align=left;spacingLeft=6;fontSize=10;" vertex="1" parent="C_WT"><mxGeometry y="26" width="240" height="20" as="geometry"/></mxCell>
+        <mxCell id="C_WT_2" value="sla_total_seconds / citizen_verify_deadline_at" style="text;align=left;spacingLeft=6;fontSize=10;" vertex="1" parent="C_WT"><mxGeometry y="46" width="240" height="20" as="geometry"/></mxCell>
+        <mxCell id="C_CM" value="CapitalMilestone {workflow_capital_milestone}" style="swimlane;fontStyle=1;childLayout=stackLayout;startSize=26;horizontalStack=0;collapsible=1;fillColor=#e1d5e7;strokeColor=#9673a6;" vertex="1" parent="1"><mxGeometry x="920" y="150" width="240" height="70" as="geometry"/></mxCell>
+        <mxCell id="C_CM_1" value="milestone_id : UUID (PK)" style="text;align=left;spacingLeft=6;fontSize=10;" vertex="1" parent="C_CM"><mxGeometry y="26" width="240" height="20" as="geometry"/></mxCell>
+        <mxCell id="C_CM_2" value="stage / reference_type / reference_id" style="text;align=left;spacingLeft=6;fontSize=10;" vertex="1" parent="C_CM"><mxGeometry y="46" width="240" height="20" as="geometry"/></mxCell>
+        <mxCell id="C_Arb" value="ArbitrationCase {workflow_arbitration_case}" style="swimlane;fontStyle=1;childLayout=stackLayout;startSize=26;horizontalStack=0;collapsible=1;fillColor=#e1d5e7;strokeColor=#9673a6;" vertex="1" parent="1"><mxGeometry x="920" y="260" width="240" height="70" as="geometry"/></mxCell>
+        <mxCell id="C_Arb_1" value="arbitration_id : UUID (PK)" style="text;align=left;spacingLeft=6;fontSize=10;" vertex="1" parent="C_Arb"><mxGeometry y="26" width="240" height="20" as="geometry"/></mxCell>
+        <mxCell id="C_Arb_2" value="jurisdiction_scope / ruling_assigned_seat_id" style="text;align=left;spacingLeft=6;fontSize=10;" vertex="1" parent="C_Arb"><mxGeometry y="46" width="240" height="20" as="geometry"/></mxCell>
+        <mxCell id="C_Esc" value="EscalationEvent {workflow_escalation_event}" style="swimlane;fontStyle=1;childLayout=stackLayout;startSize=26;horizontalStack=0;collapsible=1;fillColor=#e1d5e7;strokeColor=#9673a6;" vertex="1" parent="1"><mxGeometry x="920" y="370" width="240" height="90" as="geometry"/></mxCell>
+        <mxCell id="C_Esc_1" value="event_id : UUID (PK)" style="text;align=left;spacingLeft=6;fontSize=10;" vertex="1" parent="C_Esc"><mxGeometry y="26" width="240" height="20" as="geometry"/></mxCell>
+        <mxCell id="C_Esc_2" value="event_type / escalation_tier (1-4)" style="text;align=left;spacingLeft=6;fontSize=10;" vertex="1" parent="C_Esc"><mxGeometry y="46" width="240" height="20" as="geometry"/></mxCell>
+        <mxCell id="C_Esc_3" value="apa_scorecard_impact" style="text;align=left;spacingLeft=6;fontSize=10;" vertex="1" parent="C_Esc"><mxGeometry y="66" width="240" height="20" as="geometry"/></mxCell>
+        <mxCell id="C_DDCC" value="DDCCAgendaItem {workflow_ddcc_agenda_item}" style="swimlane;fontStyle=1;childLayout=stackLayout;startSize=26;horizontalStack=0;collapsible=1;fillColor=#e1d5e7;strokeColor=#9673a6;" vertex="1" parent="1"><mxGeometry x="920" y="500" width="240" height="70" as="geometry"/></mxCell>
+        <mxCell id="C_DDCC_1" value="agenda_id : UUID (PK)" style="text;align=left;spacingLeft=6;fontSize=10;" vertex="1" parent="C_DDCC"><mxGeometry y="26" width="240" height="20" as="geometry"/></mxCell>
+        <mxCell id="C_DDCC_2" value="agenda_month / district_bbs_code / status" style="text;align=left;spacingLeft=6;fontSize=10;" vertex="1" parent="C_DDCC"><mxGeometry y="46" width="240" height="20" as="geometry"/></mxCell>
+        <mxCell id="C_Tri" value="TriageRun {ai_triage_run}" style="swimlane;fontStyle=1;childLayout=stackLayout;startSize=26;horizontalStack=0;collapsible=1;fillColor=#dae8fc;strokeColor=#6c8ebf;" vertex="1" parent="1"><mxGeometry x="1200" y="40" width="240" height="70" as="geometry"/></mxCell>
+        <mxCell id="C_Tri_1" value="run_id : UUID (PK)" style="text;align=left;spacingLeft=6;fontSize=10;" vertex="1" parent="C_Tri"><mxGeometry y="26" width="240" height="20" as="geometry"/></mxCell>
+        <mxCell id="C_Tri_2" value="routing_decision / confidence_score" style="text;align=left;spacingLeft=6;fontSize=10;" vertex="1" parent="C_Tri"><mxGeometry y="46" width="240" height="20" as="geometry"/></mxCell>
+        <mxCell id="C_Dep" value="SubTicketDependency {ai_triage_subticket_dependency}" style="swimlane;fontStyle=1;childLayout=stackLayout;startSize=26;horizontalStack=0;collapsible=1;fillColor=#dae8fc;strokeColor=#6c8ebf;" vertex="1" parent="1"><mxGeometry x="1200" y="150" width="240" height="70" as="geometry"/></mxCell>
+        <mxCell id="C_Dep_1" value="dependency_id : UUID (PK)" style="text;align=left;spacingLeft=6;fontSize=10;" vertex="1" parent="C_Dep"><mxGeometry y="26" width="240" height="20" as="geometry"/></mxCell>
+        <mxCell id="C_Dep_2" value="prerequisite_ticket / dependent_ticket (FK)" style="text;align=left;spacingLeft=6;fontSize=10;" vertex="1" parent="C_Dep"><mxGeometry y="46" width="240" height="20" as="geometry"/></mxCell>
+        <mxCell id="C_MIS" value="MasterIncidentSubscription {ai_triage_master_incident_subscription}" style="swimlane;fontStyle=1;childLayout=stackLayout;startSize=26;horizontalStack=0;collapsible=1;fillColor=#dae8fc;strokeColor=#6c8ebf;" vertex="1" parent="1"><mxGeometry x="1200" y="260" width="240" height="70" as="geometry"/></mxCell>
+        <mxCell id="C_MIS_1" value="subscription_id : UUID (PK)" style="text;align=left;spacingLeft=6;fontSize=10;" vertex="1" parent="C_MIS"><mxGeometry y="26" width="240" height="20" as="geometry"/></mxCell>
+        <mxCell id="C_MIS_2" value="citizen_uct_hash / notify_channel" style="text;align=left;spacingLeft=6;fontSize=10;" vertex="1" parent="C_MIS"><mxGeometry y="46" width="240" height="20" as="geometry"/></mxCell>
+        <mxCell id="C_CZ" value="CrisisZone {disaster_crisis_zone}" style="swimlane;fontStyle=1;childLayout=stackLayout;startSize=26;horizontalStack=0;collapsible=1;fillColor=#f8cecc;strokeColor=#b85450;" vertex="1" parent="1"><mxGeometry x="1480" y="40" width="240" height="90" as="geometry"/></mxCell>
+        <mxCell id="C_CZ_1" value="crisis_id : UUID (PK)" style="text;align=left;spacingLeft=6;fontSize=10;" vertex="1" parent="C_CZ"><mxGeometry y="26" width="240" height="20" as="geometry"/></mxCell>
+        <mxCell id="C_CZ_2" value="disaster_type / trigger_source / is_active" style="text;align=left;spacingLeft=6;fontSize=10;" vertex="1" parent="C_CZ"><mxGeometry y="46" width="240" height="20" as="geometry"/></mxCell>
+        <mxCell id="C_CZ_3" value="geom : MultiPolygon(4326)" style="text;align=left;spacingLeft=6;fontSize=10;" vertex="1" parent="C_CZ"><mxGeometry y="66" width="240" height="20" as="geometry"/></mxCell>
+        <mxCell id="C_ECD" value="EmergencyCommandDispatch {disaster_emergency_command_dispatch}" style="swimlane;fontStyle=1;childLayout=stackLayout;startSize=26;horizontalStack=0;collapsible=1;fillColor=#f8cecc;strokeColor=#b85450;" vertex="1" parent="1"><mxGeometry x="1480" y="170" width="240" height="70" as="geometry"/></mxCell>
+        <mxCell id="C_ECD_1" value="dispatch_id : UUID (PK)" style="text;align=left;spacingLeft=6;fontSize=10;" vertex="1" parent="C_ECD"><mxGeometry y="26" width="240" height="20" as="geometry"/></mxCell>
+        <mxCell id="C_ECD_2" value="status / h3_res8_index / target_responders" style="text;align=left;spacingLeft=6;fontSize=10;" vertex="1" parent="C_ECD"><mxGeometry y="46" width="240" height="20" as="geometry"/></mxCell>
+        <mxCell id="C_AE" value="AgencyEndpoint {esb_agency_endpoint}" style="swimlane;fontStyle=1;childLayout=stackLayout;startSize=26;horizontalStack=0;collapsible=1;fillColor=#fff2cc;strokeColor=#d6b656;" vertex="1" parent="1"><mxGeometry x="1760" y="40" width="240" height="70" as="geometry"/></mxCell>
+        <mxCell id="C_AE_1" value="endpoint_id : UUID (PK)" style="text;align=left;spacingLeft=6;fontSize=10;" vertex="1" parent="C_AE"><mxGeometry y="26" width="240" height="20" as="geometry"/></mxCell>
+        <mxCell id="C_AE_2" value="agency_code / tier / hmac_secret" style="text;align=left;spacingLeft=6;fontSize=10;" vertex="1" parent="C_AE"><mxGeometry y="46" width="240" height="20" as="geometry"/></mxCell>
+        <mxCell id="C_EDL" value="ESBDeliveryLog {esb_delivery_log}" style="swimlane;fontStyle=1;childLayout=stackLayout;startSize=26;horizontalStack=0;collapsible=1;fillColor=#fff2cc;strokeColor=#d6b656;" vertex="1" parent="1"><mxGeometry x="1760" y="150" width="240" height="90" as="geometry"/></mxCell>
+        <mxCell id="C_EDL_1" value="delivery_id : UUID (PK)" style="text;align=left;spacingLeft=6;fontSize=10;" vertex="1" parent="C_EDL"><mxGeometry y="26" width="240" height="20" as="geometry"/></mxCell>
+        <mxCell id="C_EDL_2" value="direction / status / event_type" style="text;align=left;spacingLeft=6;fontSize=10;" vertex="1" parent="C_EDL"><mxGeometry y="46" width="240" height="20" as="geometry"/></mxCell>
+        <mxCell id="C_EDL_3" value="idempotency_key (unique)" style="text;align=left;spacingLeft=6;fontSize=10;" vertex="1" parent="C_EDL"><mxGeometry y="66" width="240" height="20" as="geometry"/></mxCell>
+        <mxCell id="C_OIR" value="OmnichannelIntakeRecord {esb_omnichannel_intake}" style="swimlane;fontStyle=1;childLayout=stackLayout;startSize=26;horizontalStack=0;collapsible=1;fillColor=#fff2cc;strokeColor=#d6b656;" vertex="1" parent="1"><mxGeometry x="1760" y="290" width="240" height="70" as="geometry"/></mxCell>
+        <mxCell id="C_OIR_1" value="intake_id : UUID (PK)" style="text;align=left;spacingLeft=6;fontSize=10;" vertex="1" parent="C_OIR"><mxGeometry y="26" width="240" height="20" as="geometry"/></mxCell>
+        <mxCell id="C_OIR_2" value="channel / byte_length / crisis_fastlane_triggered" style="text;align=left;spacingLeft=6;fontSize=10;" vertex="1" parent="C_OIR"><mxGeometry y="46" width="240" height="20" as="geometry"/></mxCell>
+        <mxCell id="re1" value="1..1" style="endArrow=open;html=1;fontSize=9;" edge="1" parent="1" source="C_User" target="C_CitProf"><mxGeometry relative="1" as="geometry"/></mxCell>
+        <mxCell id="re2" value="1..*" style="endArrow=open;html=1;fontSize=9;" edge="1" parent="1" source="C_Cmp" target="C_Tkt"><mxGeometry relative="1" as="geometry"/></mxCell>
+        <mxCell id="re3" value="1..*" style="endArrow=open;html=1;fontSize=9;" edge="1" parent="1" source="C_Cmp" target="C_Res"><mxGeometry relative="1" as="geometry"/></mxCell>
+        <mxCell id="re4" value="1..*" style="endArrow=open;html=1;fontSize=9;" edge="1" parent="1" source="C_Cmp" target="C_Aud"><mxGeometry relative="1" as="geometry"/></mxCell>
+        <mxCell id="re5" value="1..*" style="endArrow=open;html=1;fontSize=9;" edge="1" parent="1" source="C_Cmp" target="C_Prog"><mxGeometry relative="1" as="geometry"/></mxCell>
+        <mxCell id="re6" value="1..*" style="endArrow=open;html=1;fontSize=9;" edge="1" parent="1" source="C_Cmp" target="C_Not"><mxGeometry relative="1" as="geometry"/></mxCell>
+        <mxCell id="re7" value="1..1" style="endArrow=open;html=1;fontSize=9;" edge="1" parent="1" source="C_Cmp" target="C_WT"><mxGeometry relative="1" as="geometry"/></mxCell>
+        <mxCell id="re8" value="1..1" style="endArrow=open;html=1;fontSize=9;" edge="1" parent="1" source="C_Cmp" target="C_Arb"><mxGeometry relative="1" as="geometry"/></mxCell>
+        <mxCell id="re9" value="1..*" style="endArrow=open;html=1;fontSize=9;" edge="1" parent="1" source="C_Cmp" target="C_CM"><mxGeometry relative="1" as="geometry"/></mxCell>
+        <mxCell id="re10" value="1..*" style="endArrow=open;html=1;fontSize=9;" edge="1" parent="1" source="C_Cmp" target="C_Esc"><mxGeometry relative="1" as="geometry"/></mxCell>
+        <mxCell id="re11" value="1..*" style="endArrow=open;html=1;fontSize=9;" edge="1" parent="1" source="C_Cmp" target="C_Tri"><mxGeometry relative="1" as="geometry"/></mxCell>
+        <mxCell id="re12" value="1..*" style="endArrow=open;html=1;fontSize=9;" edge="1" parent="1" source="C_Cmp" target="C_MIS"><mxGeometry relative="1" as="geometry"/></mxCell>
+        <mxCell id="re13" value="approved_by" style="endArrow=open;html=1;dashed=1;fontSize=9;" edge="1" parent="1" source="C_Res" target="C_User"><mxGeometry relative="1" as="geometry"/></mxCell>
+        <mxCell id="re14" value="user" style="endArrow=open;html=1;dashed=1;fontSize=9;" edge="1" parent="1" source="C_Not" target="C_User"><mxGeometry relative="1" as="geometry"/></mxCell>
+        <mxCell id="re15" value="1..*" style="endArrow=open;html=1;fontSize=9;" edge="1" parent="1" source="C_Off" target="C_Seat"><mxGeometry relative="1" as="geometry"/></mxCell>
+        <mxCell id="re16" value="1..*" style="endArrow=open;html=1;fontSize=9;" edge="1" parent="1" source="C_Seat" target="C_Vac"><mxGeometry relative="1" as="geometry"/></mxCell>
+        <mxCell id="re17" value="affected_area" style="endArrow=open;html=1;fontSize=9;" edge="1" parent="1" source="C_SAP" target="C_CZ"><mxGeometry relative="1" as="geometry"/></mxCell>
+        <mxCell id="re18" value="1..*" style="endArrow=open;html=1;fontSize=9;" edge="1" parent="1" source="C_CZ" target="C_ECD"><mxGeometry relative="1" as="geometry"/></mxCell>
+        <mxCell id="re19" value="1..*" style="endArrow=open;html=1;fontSize=9;" edge="1" parent="1" source="C_Esc" target="C_DDCC"><mxGeometry relative="1" as="geometry"/></mxCell>
+        <mxCell id="re20" value="1..*" style="endArrow=open;html=1;fontSize=9;" edge="1" parent="1" source="C_Cmp" target="C_Dep"><mxGeometry relative="1" as="geometry"/></mxCell>
+      </root>
+    </mxGraphModel>
+  </diagram>
+</mxfile>
+ ----------------------------------------------------------------------------
+
+--------------------------------------------------------------------------------
+ 2.6  ENTITY-RELATIONSHIP DIAGRAM (ERD)   (tables = db_table from D.5)
+--------------------------------------------------------------------------------
+ >>> GEMINI / CHATGPT PROMPT (paste to regenerate):
+ ----------------------------------------------------------------------------
+ "Draw an ERD using these exact table names and keys. accounts_user(PK id);
+ accounts_citizen_profile(PK profile_id, FK user_id, 1..1); accounts_mobile_otp_
+ challenge(PK challenge_id); accounts_whistleblower_vault_record(PK record_id, FK
+ last_unsealed_by). complaints_complaint(PK complaint_id, self-FK parent_case &
+ master_cluster) is the hub. complaints_ticket_assignment, complaints_resolution_
+ report(FK complaint_id, approved_by->user), complaints_audit_log(FK complaint_id
+ PROTECT), complaints_progress_update, complaints_citizen_notification(FK
+ complaint_id, user_id) each many-to-one to complaints_complaint. organogram_
+ doptor_office 1..* organogram_doptor_seat(self-FK parent_seat) 1..* organogram_
+ doptor_vacancy_alert; organogram_service_area_polygon. workflow_tracker(1..1) and
+ workflow_arbitration_case(1..1) to complaint; workflow_capital_milestone,
+ workflow_escalation_event 1..* workflow_ddcc_agenda_item. ai_triage_run,
+ ai_triage_subticket_dependency, ai_triage_master_incident_subscription reference
+ complaint. organogram_service_area_polygon 1..* disaster_crisis_zone 1..*
+ disaster_emergency_command_dispatch (also FK complaint_id). esb_agency_endpoint,
+ esb_delivery_log, esb_omnichannel_intake (soft complaint_id). Mark cardinalities
+ 1..1, 1..*, *..1."
+ ----------------------------------------------------------------------------
+
+ >>> DRAW.IO IMPORTABLE XML:
+ ----------------------------------------------------------------------------
+<mxfile host="app.diagrams.net">
+  <diagram name="ERD" id="erd">
+    <mxGraphModel dx="1700" dy="900" grid="0" guides="1" tooltips="1" connect="1" arrows="1" fold="1" page="1" pageScale="1" pageWidth="2050" pageHeight="750" math="0" shadow="0">
+      <root>
+        <mxCell id="0"/>
+        <mxCell id="1" parent="0"/>
+        <mxCell id="E_user" value="accounts_user&#10;PK id&#10;identity anchor" style="rounded=0;whiteSpace=wrap;html=1;align=left;verticalAlign=top;spacingLeft=6;spacingTop=4;fontSize=10;fillColor=#dae8fc;strokeColor=#6c8ebf;" vertex="1" parent="1"><mxGeometry x="40" y="40" width="250" height="64" as="geometry"/></mxCell>
+        <mxCell id="E_citprof" value="accounts_citizen_profile&#10;PK profile_id&#10;FK user_id (1..1)" style="rounded=0;whiteSpace=wrap;html=1;align=left;verticalAlign=top;spacingLeft=6;spacingTop=4;fontSize=10;fillColor=#dae8fc;strokeColor=#6c8ebf;" vertex="1" parent="1"><mxGeometry x="40" y="140" width="250" height="64" as="geometry"/></mxCell>
+        <mxCell id="E_otp" value="accounts_mobile_otp_challenge&#10;PK challenge_id" style="rounded=0;whiteSpace=wrap;html=1;align=left;verticalAlign=top;spacingLeft=6;spacingTop=4;fontSize=10;fillColor=#dae8fc;strokeColor=#6c8ebf;" vertex="1" parent="1"><mxGeometry x="40" y="240" width="250" height="54" as="geometry"/></mxCell>
+        <mxCell id="E_vault" value="accounts_whistleblower_vault_record&#10;PK record_id&#10;FK last_unsealed_by; soft complaint_id" style="rounded=0;whiteSpace=wrap;html=1;align=left;verticalAlign=top;spacingLeft=6;spacingTop=4;fontSize=10;fillColor=#dae8fc;strokeColor=#6c8ebf;" vertex="1" parent="1"><mxGeometry x="40" y="330" width="250" height="64" as="geometry"/></mxCell>
+        <mxCell id="E_cmp" value="complaints_complaint  (HUB)&#10;PK complaint_id&#10;self-FK parent_case, master_cluster" style="rounded=0;whiteSpace=wrap;html=1;align=left;verticalAlign=top;spacingLeft=6;spacingTop=4;fontSize=10;fillColor=#ffe6cc;strokeColor=#d79b00;" vertex="1" parent="1"><mxGeometry x="330" y="40" width="250" height="66" as="geometry"/></mxCell>
+        <mxCell id="E_tkt" value="complaints_ticket_assignment&#10;PK assignment_id&#10;FK complaint_id" style="rounded=0;whiteSpace=wrap;html=1;align=left;verticalAlign=top;spacingLeft=6;spacingTop=4;fontSize=10;fillColor=#ffe6cc;strokeColor=#d79b00;" vertex="1" parent="1"><mxGeometry x="330" y="150" width="250" height="60" as="geometry"/></mxCell>
+        <mxCell id="E_res" value="complaints_resolution_report&#10;PK report_id&#10;FK complaint_id, approved_by" style="rounded=0;whiteSpace=wrap;html=1;align=left;verticalAlign=top;spacingLeft=6;spacingTop=4;fontSize=10;fillColor=#ffe6cc;strokeColor=#d79b00;" vertex="1" parent="1"><mxGeometry x="330" y="255" width="250" height="60" as="geometry"/></mxCell>
+        <mxCell id="E_aud" value="complaints_audit_log  (immutable)&#10;PK log_id&#10;FK complaint_id (PROTECT)" style="rounded=0;whiteSpace=wrap;html=1;align=left;verticalAlign=top;spacingLeft=6;spacingTop=4;fontSize=10;fillColor=#f8cecc;strokeColor=#b85450;" vertex="1" parent="1"><mxGeometry x="330" y="360" width="250" height="60" as="geometry"/></mxCell>
+        <mxCell id="E_prog" value="complaints_progress_update&#10;PK update_id&#10;FK complaint_id" style="rounded=0;whiteSpace=wrap;html=1;align=left;verticalAlign=top;spacingLeft=6;spacingTop=4;fontSize=10;fillColor=#ffe6cc;strokeColor=#d79b00;" vertex="1" parent="1"><mxGeometry x="330" y="465" width="250" height="60" as="geometry"/></mxCell>
+        <mxCell id="E_not" value="complaints_citizen_notification&#10;PK notification_id&#10;FK complaint_id, user_id" style="rounded=0;whiteSpace=wrap;html=1;align=left;verticalAlign=top;spacingLeft=6;spacingTop=4;fontSize=10;fillColor=#ffe6cc;strokeColor=#d79b00;" vertex="1" parent="1"><mxGeometry x="330" y="570" width="250" height="60" as="geometry"/></mxCell>
+        <mxCell id="E_off" value="organogram_doptor_office&#10;PK office_id&#10;self-FK parent_office" style="rounded=0;whiteSpace=wrap;html=1;align=left;verticalAlign=top;spacingLeft=6;spacingTop=4;fontSize=10;fillColor=#d5e8d4;strokeColor=#82b366;" vertex="1" parent="1"><mxGeometry x="620" y="40" width="250" height="60" as="geometry"/></mxCell>
+        <mxCell id="E_seat" value="organogram_doptor_seat&#10;PK seat_id&#10;FK office_id, self-FK parent_seat" style="rounded=0;whiteSpace=wrap;html=1;align=left;verticalAlign=top;spacingLeft=6;spacingTop=4;fontSize=10;fillColor=#d5e8d4;strokeColor=#82b366;" vertex="1" parent="1"><mxGeometry x="620" y="150" width="250" height="60" as="geometry"/></mxCell>
+        <mxCell id="E_vac" value="organogram_doptor_vacancy_alert&#10;PK alert_id&#10;FK vacant_seat, routed_to_seat" style="rounded=0;whiteSpace=wrap;html=1;align=left;verticalAlign=top;spacingLeft=6;spacingTop=4;fontSize=10;fillColor=#d5e8d4;strokeColor=#82b366;" vertex="1" parent="1"><mxGeometry x="620" y="260" width="250" height="60" as="geometry"/></mxCell>
+        <mxCell id="E_sap" value="organogram_service_area_polygon&#10;PK area_id&#10;FK parent_area, primary_office, default_gro_seat" style="rounded=0;whiteSpace=wrap;html=1;align=left;verticalAlign=top;spacingLeft=6;spacingTop=4;fontSize=10;fillColor=#d5e8d4;strokeColor=#82b366;" vertex="1" parent="1"><mxGeometry x="620" y="370" width="250" height="68" as="geometry"/></mxCell>
+        <mxCell id="E_wt" value="workflow_tracker&#10;PK tracker_id&#10;FK complaint_id (1..1)" style="rounded=0;whiteSpace=wrap;html=1;align=left;verticalAlign=top;spacingLeft=6;spacingTop=4;fontSize=10;fillColor=#e1d5e7;strokeColor=#9673a6;" vertex="1" parent="1"><mxGeometry x="910" y="40" width="250" height="60" as="geometry"/></mxCell>
+        <mxCell id="E_cm" value="workflow_capital_milestone&#10;PK milestone_id&#10;FK complaint_id" style="rounded=0;whiteSpace=wrap;html=1;align=left;verticalAlign=top;spacingLeft=6;spacingTop=4;fontSize=10;fillColor=#e1d5e7;strokeColor=#9673a6;" vertex="1" parent="1"><mxGeometry x="910" y="150" width="250" height="60" as="geometry"/></mxCell>
+        <mxCell id="E_arb" value="workflow_arbitration_case&#10;PK arbitration_id&#10;FK complaint_id (1..1)" style="rounded=0;whiteSpace=wrap;html=1;align=left;verticalAlign=top;spacingLeft=6;spacingTop=4;fontSize=10;fillColor=#e1d5e7;strokeColor=#9673a6;" vertex="1" parent="1"><mxGeometry x="910" y="260" width="250" height="60" as="geometry"/></mxCell>
+        <mxCell id="E_esc" value="workflow_escalation_event&#10;PK event_id&#10;FK complaint_id" style="rounded=0;whiteSpace=wrap;html=1;align=left;verticalAlign=top;spacingLeft=6;spacingTop=4;fontSize=10;fillColor=#e1d5e7;strokeColor=#9673a6;" vertex="1" parent="1"><mxGeometry x="910" y="370" width="250" height="60" as="geometry"/></mxCell>
+        <mxCell id="E_ddcc" value="workflow_ddcc_agenda_item&#10;PK agenda_id&#10;FK complaint_id, escalation_event_id" style="rounded=0;whiteSpace=wrap;html=1;align=left;verticalAlign=top;spacingLeft=6;spacingTop=4;fontSize=10;fillColor=#e1d5e7;strokeColor=#9673a6;" vertex="1" parent="1"><mxGeometry x="910" y="480" width="250" height="60" as="geometry"/></mxCell>
+        <mxCell id="E_tri" value="ai_triage_run&#10;PK run_id&#10;FK complaint_id" style="rounded=0;whiteSpace=wrap;html=1;align=left;verticalAlign=top;spacingLeft=6;spacingTop=4;fontSize=10;fillColor=#dae8fc;strokeColor=#6c8ebf;" vertex="1" parent="1"><mxGeometry x="1200" y="40" width="250" height="60" as="geometry"/></mxCell>
+        <mxCell id="E_dep" value="ai_triage_subticket_dependency&#10;PK dependency_id&#10;FK parent_case, prerequisite, dependent" style="rounded=0;whiteSpace=wrap;html=1;align=left;verticalAlign=top;spacingLeft=6;spacingTop=4;fontSize=10;fillColor=#dae8fc;strokeColor=#6c8ebf;" vertex="1" parent="1"><mxGeometry x="1200" y="150" width="250" height="68" as="geometry"/></mxCell>
+        <mxCell id="E_mis" value="ai_triage_master_incident_subscription&#10;PK subscription_id&#10;FK master_complaint, duplicate_complaint" style="rounded=0;whiteSpace=wrap;html=1;align=left;verticalAlign=top;spacingLeft=6;spacingTop=4;fontSize=10;fillColor=#dae8fc;strokeColor=#6c8ebf;" vertex="1" parent="1"><mxGeometry x="1200" y="280" width="250" height="68" as="geometry"/></mxCell>
+        <mxCell id="E_cz" value="disaster_crisis_zone&#10;PK crisis_id&#10;FK affected_area_polygon" style="rounded=0;whiteSpace=wrap;html=1;align=left;verticalAlign=top;spacingLeft=6;spacingTop=4;fontSize=10;fillColor=#f8cecc;strokeColor=#b85450;" vertex="1" parent="1"><mxGeometry x="1490" y="40" width="250" height="60" as="geometry"/></mxCell>
+        <mxCell id="E_ecd" value="disaster_emergency_command_dispatch&#10;PK dispatch_id&#10;FK crisis_zone, complaint_id" style="rounded=0;whiteSpace=wrap;html=1;align=left;verticalAlign=top;spacingLeft=6;spacingTop=4;fontSize=10;fillColor=#f8cecc;strokeColor=#b85450;" vertex="1" parent="1"><mxGeometry x="1490" y="150" width="250" height="60" as="geometry"/></mxCell>
+        <mxCell id="E_ae" value="esb_agency_endpoint&#10;PK endpoint_id" style="rounded=0;whiteSpace=wrap;html=1;align=left;verticalAlign=top;spacingLeft=6;spacingTop=4;fontSize=10;fillColor=#fff2cc;strokeColor=#d6b656;" vertex="1" parent="1"><mxGeometry x="1780" y="40" width="240" height="54" as="geometry"/></mxCell>
+        <mxCell id="E_edl" value="esb_delivery_log&#10;PK delivery_id&#10;soft complaint_id; idempotency_key" style="rounded=0;whiteSpace=wrap;html=1;align=left;verticalAlign=top;spacingLeft=6;spacingTop=4;fontSize=10;fillColor=#fff2cc;strokeColor=#d6b656;" vertex="1" parent="1"><mxGeometry x="1780" y="150" width="240" height="60" as="geometry"/></mxCell>
+        <mxCell id="E_oir" value="esb_omnichannel_intake&#10;PK intake_id&#10;soft complaint_id" style="rounded=0;whiteSpace=wrap;html=1;align=left;verticalAlign=top;spacingLeft=6;spacingTop=4;fontSize=10;fillColor=#fff2cc;strokeColor=#d6b656;" vertex="1" parent="1"><mxGeometry x="1780" y="260" width="240" height="60" as="geometry"/></mxCell>
+        <mxCell id="er1" value="1..1" style="endArrow=ERmany;startArrow=ERone;html=1;fontSize=9;" edge="1" parent="1" source="E_user" target="E_citprof"><mxGeometry relative="1" as="geometry"/></mxCell>
+        <mxCell id="er2" value="1..*" style="endArrow=ERmany;startArrow=ERone;html=1;fontSize=9;" edge="1" parent="1" source="E_cmp" target="E_tkt"><mxGeometry relative="1" as="geometry"/></mxCell>
+        <mxCell id="er3" value="1..*" style="endArrow=ERmany;startArrow=ERone;html=1;fontSize=9;" edge="1" parent="1" source="E_cmp" target="E_res"><mxGeometry relative="1" as="geometry"/></mxCell>
+        <mxCell id="er4" value="1..*" style="endArrow=ERmany;startArrow=ERone;html=1;fontSize=9;" edge="1" parent="1" source="E_cmp" target="E_aud"><mxGeometry relative="1" as="geometry"/></mxCell>
+        <mxCell id="er5" value="1..*" style="endArrow=ERmany;startArrow=ERone;html=1;fontSize=9;" edge="1" parent="1" source="E_cmp" target="E_prog"><mxGeometry relative="1" as="geometry"/></mxCell>
+        <mxCell id="er6" value="1..*" style="endArrow=ERmany;startArrow=ERone;html=1;fontSize=9;" edge="1" parent="1" source="E_cmp" target="E_not"><mxGeometry relative="1" as="geometry"/></mxCell>
+        <mxCell id="er7" value="1..1" style="endArrow=ERone;startArrow=ERone;html=1;fontSize=9;" edge="1" parent="1" source="E_cmp" target="E_wt"><mxGeometry relative="1" as="geometry"/></mxCell>
+        <mxCell id="er8" value="1..1" style="endArrow=ERone;startArrow=ERone;html=1;fontSize=9;" edge="1" parent="1" source="E_cmp" target="E_arb"><mxGeometry relative="1" as="geometry"/></mxCell>
+        <mxCell id="er9" value="1..*" style="endArrow=ERmany;startArrow=ERone;html=1;fontSize=9;" edge="1" parent="1" source="E_cmp" target="E_cm"><mxGeometry relative="1" as="geometry"/></mxCell>
+        <mxCell id="er10" value="1..*" style="endArrow=ERmany;startArrow=ERone;html=1;fontSize=9;" edge="1" parent="1" source="E_cmp" target="E_esc"><mxGeometry relative="1" as="geometry"/></mxCell>
+        <mxCell id="er11" value="1..*" style="endArrow=ERmany;startArrow=ERone;html=1;fontSize=9;" edge="1" parent="1" source="E_cmp" target="E_tri"><mxGeometry relative="1" as="geometry"/></mxCell>
+        <mxCell id="er12" value="1..*" style="endArrow=ERmany;startArrow=ERone;html=1;fontSize=9;" edge="1" parent="1" source="E_cmp" target="E_mis"><mxGeometry relative="1" as="geometry"/></mxCell>
+        <mxCell id="er13" value="*..1 approved_by" style="endArrow=ERone;startArrow=ERmany;html=1;dashed=1;fontSize=9;" edge="1" parent="1" source="E_res" target="E_user"><mxGeometry relative="1" as="geometry"/></mxCell>
+        <mxCell id="er14" value="*..1 user" style="endArrow=ERone;startArrow=ERmany;html=1;dashed=1;fontSize=9;" edge="1" parent="1" source="E_not" target="E_user"><mxGeometry relative="1" as="geometry"/></mxCell>
+        <mxCell id="er15" value="1..*" style="endArrow=ERmany;startArrow=ERone;html=1;fontSize=9;" edge="1" parent="1" source="E_off" target="E_seat"><mxGeometry relative="1" as="geometry"/></mxCell>
+        <mxCell id="er16" value="1..*" style="endArrow=ERmany;startArrow=ERone;html=1;fontSize=9;" edge="1" parent="1" source="E_seat" target="E_vac"><mxGeometry relative="1" as="geometry"/></mxCell>
+        <mxCell id="er17" value="1..*" style="endArrow=ERmany;startArrow=ERone;html=1;fontSize=9;" edge="1" parent="1" source="E_sap" target="E_cz"><mxGeometry relative="1" as="geometry"/></mxCell>
+        <mxCell id="er18" value="1..*" style="endArrow=ERmany;startArrow=ERone;html=1;fontSize=9;" edge="1" parent="1" source="E_cz" target="E_ecd"><mxGeometry relative="1" as="geometry"/></mxCell>
+        <mxCell id="er19" value="1..*" style="endArrow=ERmany;startArrow=ERone;html=1;fontSize=9;" edge="1" parent="1" source="E_esc" target="E_ddcc"><mxGeometry relative="1" as="geometry"/></mxCell>
+        <mxCell id="er20" value="0..*" style="endArrow=ERmany;startArrow=ERone;html=1;dashed=1;fontSize=9;" edge="1" parent="1" source="E_cmp" target="E_ecd"><mxGeometry relative="1" as="geometry"/></mxCell>
+      </root>
+    </mxGraphModel>
+  </diagram>
+</mxfile>
+ ----------------------------------------------------------------------------
+ ERD SUMMARY: complaints_complaint is the hub (14+ child relations, 2 self-FKs:
+ parent_case, master_cluster). accounts_user is the identity anchor (1..1 profile;
+ approver/notifier). organogram is a dual self-referential hierarchy (offices +
+ seats) that tickets bind to by seat_id. complaints_audit_log is an immutable
+ SHA-256-chained ledger (PROTECT on complaint).
+
+================================================================================
+ END OF SRS_AND_DIAGRAMS.txt
+ Traceability: Actors (D.1) · Roles (D.2) · Statuses (D.3) · Models/Tables (D.5)
+ · Endpoints (D.6) are reused verbatim across FR01..FR22, NFR01..NFR10, the Use
+ Case Descriptions, the Gemini/ChatGPT diagram prompts and the draw.io XML blocks.
+ Zero mismatch.
+================================================================================
+

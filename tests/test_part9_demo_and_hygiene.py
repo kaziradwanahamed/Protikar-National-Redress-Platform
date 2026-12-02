@@ -4,7 +4,7 @@ from io import StringIO
 
 import pytest
 from django.core.management import call_command
-from django.test import override_settings
+from django.test import Client, override_settings
 from django.urls import reverse
 
 from apps.accounts.demo_roles import DEMO_PASSWORD, DEMO_ROLES
@@ -56,14 +56,28 @@ def test_seed_demo_scenarios_is_idempotent_and_populates_all_statutory_cases():
 
 @pytest.mark.django_db
 @override_settings(DEBUG=True, DEMO_MODE=True)
-def test_demo_role_switcher_logs_in_and_redirects_to_role_workspace(client):
+def test_demo_role_switcher_requires_superuser(client):
+    """Hardened: role-switching without signing in is forbidden; only a Super Admin
+    may use the switcher. Every other role change must go through /login/."""
     call_command("seed_demo_scenarios", stdout=StringIO())
     switch_url = reverse("accounts:demo-role-switch")
+    backend = "django.contrib.auth.backends.ModelBackend"
 
-    for role in DEMO_ROLES:
-        resp = client.post(switch_url, {"username": role["username"]})
-        assert resp.status_code == 302
-        assert resp["Location"] == role["redirect_url"]
+    # 1. Anonymous (not signed in) -> 403, no silent role bypass.
+    assert client.post(switch_url, {"username": "citizen_demo"}).status_code == 403
+
+    # 2. A signed-in NON-superuser (the citizen) is also blocked.
+    citizen = User.objects.get(username="citizen_demo")
+    client.force_login(citizen, backend=backend)
+    assert client.post(switch_url, {"username": "command_admin"}).status_code == 403
+
+    # 3. Only the Super Admin may switch; it logs in and redirects to that workspace.
+    admin = User.objects.get(username="super_admin")
+    super_client = Client()
+    super_client.force_login(admin, backend=backend)
+    resp = super_client.post(switch_url, {"username": "citizen_demo"})
+    assert resp.status_code == 302
+    assert resp["Location"] == "/"  # citizen_demo workspace
 
 
 @pytest.mark.django_db

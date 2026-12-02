@@ -12,4 +12,5 @@ media/
 
 # Trained JanataVoice AI models (~197MB) — deployed to Modal from local,
 # never pushed to GitHub. Django reaches the AI service over HTTP.
+*.joblib
 ai_service/models/*.joblib

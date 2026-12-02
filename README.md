@@ -119,3 +119,6 @@ Set `GOOGLE_MAPS_API_KEY` in `.env` (with **Maps JavaScript API**, **Places API*
 - **Command Center (`/command/`):** Live Google Maps view with urgency color-coded complaint pins (`P1` Red, `P2` Orange, `P3` Blue, `P4` Gray) and active H3 disaster cluster overlays.
 
 If `GOOGLE_MAPS_API_KEY` is blank or invalid, all maps gracefully fall back to CartoDB Voyager tiles with browser GPS still active.
+
+## System Requirements Specification & Design Diagrams
+A single comprehensive, codebase-grounded deliverable — **[`SRS_AND_DIAGRAMS.txt`](SRS_AND_DIAGRAMS.txt)** — documents the full system: a canonical actor/role/status/model dictionary, Functional Requirements (`FR-01`–`FR-22`) and Non-Functional Requirements (`NFR-01`–`NFR-14`), plus the Use Case Diagram, Use Case Descriptions, Activity Diagram, Sequence Diagram, Class Diagram, and Entity-Relationship Diagram (ERD) — every actor, lifecycle status, `PortalRole`, Django model class, and `db_table` traced 1:1 to the real implementation with zero mismatch.

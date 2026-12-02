@@ -320,7 +320,8 @@ def test_field_worker_resolution_assignment_isolation(world):
     )
     assert ok.status_code == 200
     world["fw_ticket"].refresh_from_db()
-    assert world["fw_ticket"].status == Complaint.ComplaintStatus.PENDING_CITIZEN_VERIFY
+    # New workflow: field completion holds at RESOLVED_PENDING awaiting admin/authority approval.
+    assert world["fw_ticket"].status == Complaint.ComplaintStatus.RESOLVED_PENDING
     # The submitting seat is forced to the worker's own seat (client value ignored).
     report = ResolutionReport.objects.filter(complaint=world["fw_ticket"]).first()
     assert report is not None and report.submitted_by_seat == "SEAT-DPDC-MIRPUR-FW"

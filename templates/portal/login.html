@@ -5,7 +5,7 @@
 {% block content %}
 <style>[x-cloak]{display:none!important;}</style>
 <div class="max-w-md mx-auto py-6 sm:py-10"
-     x-data="{ tab: '{{ active_tab|default:'signin' }}',
+     x-data="{ tab: '{{ active_tab|default:'signin' }}', regRole: '{{ reg.role|escapejs }}',
                fill(id, pw, role){ this.tab = 'signin'; this.$nextTick(() => { this.$refs.identifier.value = id; this.$refs.password.value = pw; if (role) this.$refs.role.value = role; this.$refs.password.focus(); }); } }">
 
   <div class="text-center space-y-1 mb-6">
@@ -52,10 +52,12 @@
         <select id="role" name="role" x-ref="role" class="w-full rounded-lg border border-hairline bg-surface px-3 py-2 text-sm text-ink">
           <option value="">{% if portal_lang == 'bn' %}— রোল নির্বাচন করুন —{% else %}— Select a role —{% endif %}</option>
           <option value="CITIZEN">{% if portal_lang == 'bn' %}নাগরিক{% else %}Citizen{% endif %}</option>
+          <option value="WHISTLEBLOWER">{% if portal_lang == 'bn' %}গোপন তথ্যদাতা{% else %}Whistleblower{% endif %}</option>
           <option value="UDC_OPERATOR">{% if portal_lang == 'bn' %}ইউডিসি অপারেটর{% else %}UDC Operator{% endif %}</option>
           <option value="OFFICER">{% if portal_lang == 'bn' %}জিআরও / সুপারভাইজার{% else %}GRO / Supervisor{% endif %}</option>
           <option value="FIELD_WORKER">{% if portal_lang == 'bn' %}মাঠকর্মী{% else %}Field Worker{% endif %}</option>
           <option value="COMMAND">{% if portal_lang == 'bn' %}কমান্ড অ্যাডমিন{% else %}Command Admin{% endif %}</option>
+          <option value="AUTHORITY_OFFICER">{% if portal_lang == 'bn' %}কর্তৃপক্ষ কর্মকর্তা (মন্ত্রণালয়/জেলা/উপজেলা/ইউনিয়ন/সিটি){% else %}Authority Officer (Ministry/DC/Upazila/Union/City Corp){% endif %}</option>
           <option value="SUPER_ADMIN">{% if portal_lang == 'bn' %}অ্যাডমিন{% else %}Admin{% endif %}</option>
         </select>
       </div>
@@ -122,14 +124,41 @@
         <label for="reg_role" class="block text-xs font-medium text-ink-secondary mb-1">
           {% if portal_lang == 'bn' %}১. আমি একজন{% else %}1. I am a{% endif %}
         </label>
-        <select id="reg_role" name="role" class="w-full rounded-lg border border-hairline bg-surface px-3 py-2 text-sm text-ink">
+        <select id="reg_role" name="role" x-model="regRole" class="w-full rounded-lg border border-hairline bg-surface px-3 py-2 text-sm text-ink">
           <option value="">{% if portal_lang == 'bn' %}— রোল নির্বাচন করুন —{% else %}— Select a role —{% endif %}</option>
           <option value="CITIZEN" {% if reg.role == 'CITIZEN' %}selected{% endif %}>{% if portal_lang == 'bn' %}নাগরিক{% else %}Citizen{% endif %}</option>
           <option value="UDC_OPERATOR" {% if reg.role == 'UDC_OPERATOR' %}selected{% endif %}>{% if portal_lang == 'bn' %}ইউডিসি অপারেটর{% else %}UDC Operator{% endif %}</option>
           <option value="OFFICER" {% if reg.role == 'OFFICER' %}selected{% endif %}>{% if portal_lang == 'bn' %}জিআরও / সুপারভাইজার{% else %}GRO / Supervisor{% endif %}</option>
           <option value="FIELD_WORKER" {% if reg.role == 'FIELD_WORKER' %}selected{% endif %}>{% if portal_lang == 'bn' %}মাঠকর্মী{% else %}Field Worker{% endif %}</option>
           <option value="COMMAND" {% if reg.role == 'COMMAND' %}selected{% endif %}>{% if portal_lang == 'bn' %}কমান্ড অ্যাডমিন{% else %}Command Admin{% endif %}</option>
+          <option value="AUTHORITY_OFFICER" {% if reg.role == 'AUTHORITY_OFFICER' %}selected{% endif %}>{% if portal_lang == 'bn' %}কর্তৃপক্ষ কর্মকর্তা{% else %}Authority Officer{% endif %}</option>
         </select>
+      </div>
+
+      <!-- Authority tier + jurisdiction (shown only when registering as an Authority Officer) -->
+      <div x-show="regRole === 'AUTHORITY_OFFICER'" x-cloak class="space-y-3.5">
+        <div>
+          <label for="reg_tier" class="block text-xs font-medium text-ink-secondary mb-1">{% if portal_lang == 'bn' %}কর্তৃপক্ষ স্তর (Tier){% else %}Authority tier{% endif %}</label>
+          <select id="reg_tier" name="authority_tier" class="w-full rounded-lg border border-hairline bg-surface px-3 py-2 text-sm text-ink">
+            <option value="MINISTRY">{% if portal_lang == 'bn' %}মন্ত্রণালয় / বিভাগ{% else %}Ministry / Division{% endif %}</option>
+            <option value="DISTRICT_DC">{% if portal_lang == 'bn' %}জেলা প্রশাসক{% else %}Deputy Commissioner (District){% endif %}</option>
+            <option value="UPAZILA">{% if portal_lang == 'bn' %}উপজেলা{% else %}Upazila{% endif %}</option>
+            <option value="UNION">{% if portal_lang == 'bn' %}ইউনিয়ন পরিষদ{% else %}Union Parishad{% endif %}</option>
+            <option value="CITY_CORP">{% if portal_lang == 'bn' %}সিটি কর্পোরেশন{% else %}City Corporation{% endif %}</option>
+          </select>
+        </div>
+        <div>
+          <label for="reg_scope" class="block text-xs font-medium text-ink-secondary mb-1">{% if portal_lang == 'bn' %}এখতিয়ার (Jurisdiction){% else %}Jurisdiction / scope{% endif %}</label>
+          <select id="reg_scope" name="authority_scope_code" class="w-full rounded-lg border border-hairline bg-surface px-3 py-2 text-sm text-ink">
+            <option value="MIN-POWER">Power Division · MIN-POWER</option>
+            <option value="MIN-LGRD">LGRD Division · MIN-LGRD</option>
+            <option value="DC-DHAKA">DC Dhaka · DC-DHAKA</option>
+            <option value="UPZ-SAVAR">Savar Upazila · UPZ-SAVAR</option>
+            <option value="UP-ASHULIA">Ashulia Union · UP-ASHULIA</option>
+            <option value="CC-DNCC">Dhaka North City Corp · CC-DNCC</option>
+            <option value="CC-DSCC">Dhaka South City Corp · CC-DSCC</option>
+          </select>
+        </div>
       </div>
 
       <div>

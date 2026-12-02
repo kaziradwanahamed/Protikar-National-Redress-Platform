@@ -1,24 +1,14 @@
 {% extends "portal/base.html" %}
-{% load portal_i18n %}
+{% load portal_i18n static %}
 {% block title %}{{ t.nav_citizen }} · {{ t.brand_title }}{% endblock %}
 
 {% block content %}
 <div x-data="citizenPortal()" class="space-y-8">
-  <!-- Header & One-Step myGov / Porichoy Login -->
-  <section class="flex flex-col lg:flex-row lg:items-end justify-between gap-6 border-b border-hairline pb-6">
+  <!-- Citizen Portal header (already-logged-in citizen; two-key verification lives on each case card) -->
+  <section class="border-b border-hairline pb-6">
     <div class="max-w-2xl space-y-2">
       <h1 class="text-2xl sm:text-3xl font-semibold tracking-tight text-ink">{{ t.citizen_heading }}</h1>
       <p class="text-sm text-ink-secondary leading-relaxed">{{ t.citizen_subhead }}</p>
-    </div>
-    <div class="flex flex-wrap items-center gap-3">
-      <a href="/api/v1/accounts/sso/mygov/authorize/" class="inline-flex items-center gap-2 px-4 py-2.5 rounded-lg bg-civic text-white text-sm font-medium hover:bg-civic-hover transition-colors">
-        <svg class="w-4 h-4" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5"><path d="M15 3h4a2 2 0 0 1 2 2v14a2 2 0 0 1-2 2h-4"/><polyline points="10 17 15 12 10 7"/><line x1="15" y1="12" x2="3" y2="12"/></svg>
-        {{ t.mygov_login }}
-      </a>
-      <button type="button" @click="twoKeyOpen = true" class="inline-flex items-center gap-2 px-4 py-2.5 rounded-lg border border-hairline bg-surface text-sm font-medium text-ink hover:bg-canvas transition-colors">
-        <svg class="w-4 h-4 text-ink-secondary" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5"><rect x="3" y="11" width="18" height="11" rx="2"/><path d="M7 11V7a5 5 0 0 1 10 0v4"/></svg>
-        {{ t.two_key_button }}
-      </button>
     </div>
   </section>
 
@@ -48,24 +38,30 @@
 
       <form hx-post="{% url 'portal:htmx-submit' %}" hx-target="#submission-result" hx-swap="innerHTML" hx-encoding="multipart/form-data" class="space-y-5">
         {% csrf_token %}
-        <label class="flex items-start gap-3 p-4 rounded-lg bg-canvas border border-hairline cursor-pointer">
-          <input type="checkbox" name="is_anonymous" x-model="isAnonymous" class="mt-0.5 h-4 w-4 rounded border-hairline text-civic focus:ring-civic">
-          <span class="space-y-1">
-            <span class="block text-sm font-medium text-ink">{{ t.whistleblower_label }}</span>
-            <span class="block text-xs text-ink-secondary">{{ t.whistleblower_hint }}</span>
-          </span>
-        </label>
-
         <div class="grid grid-cols-1 md:grid-cols-2 gap-4">
           <div>
             <label class="block text-xs font-medium text-ink-secondary mb-1.5">Description (Bangla)</label>
-            <textarea name="raw_text_bn" x-model="textBn" @input.debounce.600ms="checkDuplicates()" rows="3" placeholder="মিরপুর ১০ নম্বরে ওয়াসার পাইপ ফেটে গেছে..." class="w-full rounded-lg border border-hairline bg-surface px-3 py-2 text-sm text-ink focus:outline-none focus:border-civic"></textarea>
+            <textarea name="raw_text_bn" x-model="textBn"
+                      @input.debounce.700ms="checkDuplicates(); checkAiRouting()" @paste.debounce.400ms="checkAiRouting()" @change="checkAiRouting()"
+                      rows="3" placeholder="মিরপুর ১০ নম্বরে ওয়াসার পাইপ ফেটে গেছে..." class="w-full rounded-lg border border-hairline bg-surface px-3 py-2 text-sm text-ink focus:outline-none focus:border-civic"></textarea>
           </div>
           <div>
             <label class="block text-xs font-medium text-ink-secondary mb-1.5">Description (English)</label>
-            <textarea name="raw_text_en" x-model="textEn" @input.debounce.600ms="checkDuplicates()" rows="3" placeholder="Describe the civic issue, road, utility pole, or office..." class="w-full rounded-lg border border-hairline bg-surface px-3 py-2 text-sm text-ink focus:outline-none focus:border-civic"></textarea>
+            <textarea name="raw_text_en" x-model="textEn"
+                      @input.debounce.700ms="checkDuplicates(); checkAiRouting()" @paste.debounce.400ms="checkAiRouting()" @change="checkAiRouting()"
+                      rows="3" placeholder="Describe the civic issue, road, utility pole, or office..." class="w-full rounded-lg border border-hairline bg-surface px-3 py-2 text-sm text-ink focus:outline-none focus:border-civic"></textarea>
           </div>
         </div>
+
+        <!-- Live AI routing suggestion: auto on input/paste/change + manual "Check AI Routing" button -->
+        <div class="flex items-center justify-between gap-2">
+          <span class="text-[11px] text-ink-muted">{% if portal_lang == 'bn' %}বিবরণ লিখলে এআই স্বয়ংক্রিয়ভাবে রাউটিং পরামর্শ দেবে{% else %}AI suggests routing automatically as you type{% endif %}</span>
+          <button type="button" @click="checkAiRouting()" class="shrink-0 inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg border border-civic/40 bg-civic-tint/60 text-civic text-xs font-medium hover:bg-civic hover:text-white transition-colors">
+            <svg class="w-3.5 h-3.5" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75"><path d="M12 3l1.9 4.6L18.5 9l-4.6 1.9L12 15l-1.9-4.1L5.5 9l4.6-1.4L12 3z"/></svg>
+            {% if portal_lang == 'bn' %}এআই রাউটিং যাচাই{% else %}Check AI Routing{% endif %}
+          </button>
+        </div>
+        <div id="ai-suggestion-box" class="mt-1"></div>
 
         <div class="grid grid-cols-1 sm:grid-cols-2 gap-4">
           <div class="p-3.5 rounded-lg border border-hairline bg-canvas space-y-2">
@@ -121,9 +117,12 @@
             <span class="font-mono text-ink-muted tabular-nums" x-text="lat + ', ' + lon"></span>
           </div>
 
-          <div id="citizen-pin-map" class="h-64 w-full rounded-lg border border-hairline z-10"></div>
+          <div id="citizen-pin-map" style="height: 280px; min-height: 280px;" class="h-64 w-full rounded-lg border border-hairline z-10"></div>
           <input type="hidden" name="lat" :value="lat">
           <input type="hidden" name="lon" :value="lon">
+
+          <!-- Cascading Bangladesh Administrative Location Selector (two-way synced with map + Live GPS) -->
+          {% include "portal/partials/bd_location_picker.html" %}
         </div>
 
         <!-- Live 250m duplicate warning with link-or-separate-report choices -->
@@ -352,9 +351,11 @@
 {% endblock %}
 
 {% block extra_scripts %}
+<script src="{% static 'portal/js/bd_admin_geo.js' %}"></script>
 <script>
   const GMAPS_KEY = "{{ GOOGLE_MAPS_API_KEY|escapejs }}";
   let citizenAlpineInstance = null;
+  let _citizenGmapFired = false;
 
   function citizenPortal() {
     return {
@@ -493,6 +494,9 @@
         } else if (this.lmap && this.lmarker) {
           this.lmap.setView([Number(lat), Number(lon)], zoom || 14);
           this.lmarker.setLatLng([Number(lat), Number(lon)]);
+        }
+        if (!window.__bdgeoSuppress) {
+          window.dispatchEvent(new CustomEvent("bdgeo:locate", { detail: { lat: Number(lat), lon: Number(lon) } }));
         }
         this.scheduleNearbyRefresh();
         this.scheduleDuplicateCheck();
@@ -645,7 +649,29 @@
           this.setPin(p.lat, p.lng, `Dragged (${p.lat.toFixed(4)}, ${p.lng.toFixed(4)})`);
         });
       },
+      async checkAiRouting() {
+        const box = document.getElementById("ai-suggestion-box");
+        if (!box) return;
+        const text = ((this.textBn || "") + " " + (this.textEn || "")).trim();
+        if (text.length < 12) { box.innerHTML = ""; return; }
+        try {
+          const fd = new FormData();
+          fd.append("raw_text_bn", this.textBn || "");
+          fd.append("raw_text_en", this.textEn || "");
+          fd.append("lat", this.lat || "");
+          fd.append("lon", this.lon || "");
+          const geoInp = document.querySelector('input[name="admin_geo_code"]');
+          fd.append("admin_geo_code", geoInp ? geoInp.value : "");
+          const csrf = (document.cookie.match(/(^| )csrftoken=([^;]+)/) || [])[2] || "";
+          const res = await fetch("{% url 'portal:htmx-ai-suggest' %}", {
+            method: "POST", body: fd, headers: { "X-CSRFToken": csrf }
+          });
+          box.innerHTML = res.ok ? await res.text() : "";
+        } catch (_e) { /* keep the previous suggestion on transient errors */ }
+      },
       initGoogleMap() {
+        if (this.gmap) return;
+        if (typeof google === "undefined" || !google.maps) { this.initFallbackLeaflet(); return; }
         const start = { lat: Number(this.lat), lng: Number(this.lon) };
         this.gmap = new google.maps.Map(document.getElementById("citizen-pin-map"), {
           center: start,
@@ -684,16 +710,32 @@
       },
       init() {
         citizenAlpineInstance = this;
+        var self = this;
+        window.addEventListener("bdgeo:pan", function (e) {
+          window.__bdgeoSuppress = true;
+          try { self.setPin(e.detail.lat, e.detail.lon, e.detail.label || "", e.detail.zoom || 12); }
+          finally { window.__bdgeoSuppress = false; }
+        });
         if (!GMAPS_KEY) {
           this.initFallbackLeaflet();
+        } else if (_citizenGmapFired && !this.gmap) {
+          // Google Maps callback already fired before Alpine mounted — run it now.
+          this.initGoogleMap();
         }
+        // Safety net: never leave the map blank. If no map renders within 2.5s
+        // (slow/blocked Google Maps or an auth failure), draw the keyless Esri fallback.
+        setTimeout(function () {
+          if (!self.gmap && !self.lmap) self.initFallbackLeaflet();
+        }, 2500);
         this.refreshNearbyCases();
       }
     };
   }
 
   window.initCitizenGoogleMap = function () {
-    if (citizenAlpineInstance) citizenAlpineInstance.initGoogleMap();
+    _citizenGmapFired = true;
+    // If Alpine hasn't mounted yet, its init() will call initGoogleMap() once it does.
+    if (citizenAlpineInstance && !citizenAlpineInstance.gmap) citizenAlpineInstance.initGoogleMap();
   };
   window.gm_authFailure = function () {
     if (citizenAlpineInstance) {

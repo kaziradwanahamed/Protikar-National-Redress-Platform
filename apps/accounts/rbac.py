@@ -49,10 +49,12 @@ class PortalRole(enum.StrEnum):
 
     GUEST = "GUEST"
     CITIZEN = "CITIZEN"
+    WHISTLEBLOWER = "WHISTLEBLOWER"  # protected, anonymous Vault-sealed filer
     UDC_OPERATOR = "UDC_OPERATOR"
     OFFICER = "OFFICER"  # GRO & Unit Supervisor
     FIELD_WORKER = "FIELD_WORKER"
     COMMAND = "COMMAND"  # Command Admin & DC Arbitrator
+    AUTHORITY_OFFICER = "AUTHORITY_OFFICER"  # multi-tier jurisdiction oversight (/authority/)
     SUPER_ADMIN = "SUPER_ADMIN"  # is_superuser — full access everywhere
 
 
@@ -60,10 +62,12 @@ class PortalRole(enum.StrEnum):
 ROLE_LABELS: dict[PortalRole, dict[str, str]] = {
     PortalRole.GUEST: {"en": "Guest / Public", "bn": "অতিথি / পাবলিক"},
     PortalRole.CITIZEN: {"en": "Citizen", "bn": "নাগরিক"},
+    PortalRole.WHISTLEBLOWER: {"en": "Whistleblower", "bn": "গোপন তথ্যদাতা"},
     PortalRole.UDC_OPERATOR: {"en": "UDC Operator", "bn": "ইউডিসি উদ্যোক্তা"},
     PortalRole.OFFICER: {"en": "GRO / Unit Supervisor", "bn": "অনিক / ইউনিট সুপারভাইজার"},
     PortalRole.FIELD_WORKER: {"en": "Field Worker", "bn": "মাঠকর্মী"},
     PortalRole.COMMAND: {"en": "Command / DC Arbitrator", "bn": "কমান্ড / জেলা সালিসকারী"},
+    PortalRole.AUTHORITY_OFFICER: {"en": "Authority Officer", "bn": "কর্তৃপক্ষ কর্মকর্তা"},
     PortalRole.SUPER_ADMIN: {"en": "Super Admin", "bn": "সুপার অ্যাডমিন"},
 }
 
@@ -71,10 +75,12 @@ ROLE_LABELS: dict[PortalRole, dict[str, str]] = {
 ROLE_HOME_URL: dict[PortalRole, str] = {
     PortalRole.GUEST: "/login/",
     PortalRole.CITIZEN: "/",
+    PortalRole.WHISTLEBLOWER: "/whistleblower/",
     PortalRole.UDC_OPERATOR: "/udc/",
     PortalRole.OFFICER: "/officer/",
     PortalRole.FIELD_WORKER: "/officer/field/",
     PortalRole.COMMAND: "/command/",
+    PortalRole.AUTHORITY_OFFICER: "/authority/",
     PortalRole.SUPER_ADMIN: "/command/",
 }
 
@@ -113,6 +119,10 @@ def get_portal_role(user) -> PortalRole:
     if getattr(user, "is_superuser", False):
         return PortalRole.SUPER_ADMIN
 
+    # Multi-tier oversight authority (Ministry / DC / Upazila / Union / City Corp).
+    if getattr(user, "authority_tier", ""):
+        return PortalRole.AUTHORITY_OFFICER
+
     # Command tier (NOT superuser): Cabinet arbitrators & appellate officers.
     if (
         user.account_type == User.AccountType.ARBITRATOR
@@ -121,6 +131,8 @@ def get_portal_role(user) -> PortalRole:
         return PortalRole.COMMAND
 
     if user.account_type == User.AccountType.CITIZEN:
+        if getattr(user, "is_whistleblower", False):
+            return PortalRole.WHISTLEBLOWER
         return PortalRole.CITIZEN
 
     if user.account_type == User.AccountType.OFFICER:
@@ -143,6 +155,10 @@ def can_access_citizen(role: PortalRole) -> bool:
     return role in (PortalRole.CITIZEN, PortalRole.SUPER_ADMIN)
 
 
+def can_access_whistleblower(role: PortalRole) -> bool:
+    return role in (PortalRole.WHISTLEBLOWER, PortalRole.SUPER_ADMIN)
+
+
 def can_access_udc(role: PortalRole) -> bool:
     return role in (PortalRole.UDC_OPERATOR, PortalRole.SUPER_ADMIN)
 
@@ -157,6 +173,10 @@ def can_access_field(role: PortalRole) -> bool:
 
 def can_access_command(role: PortalRole) -> bool:
     return role in (PortalRole.COMMAND, PortalRole.SUPER_ADMIN)
+
+
+def can_access_authority(role: PortalRole) -> bool:
+    return role in (PortalRole.AUTHORITY_OFFICER, PortalRole.SUPER_ADMIN)
 
 
 def nav_permissions_for(user) -> dict:
@@ -178,10 +198,12 @@ def nav_permissions_for(user) -> dict:
         "can_access_srs": True,
         # Strictly role-gated workspaces.
         "can_access_citizen": can_access_citizen(role),
+        "can_access_whistleblower": can_access_whistleblower(role),
         "can_access_udc": can_access_udc(role),
         "can_access_officer": can_access_officer(role),
         "can_access_field": can_access_field(role),
         "can_access_command": can_access_command(role),
+        "can_access_authority": can_access_authority(role),
     }
 
 
