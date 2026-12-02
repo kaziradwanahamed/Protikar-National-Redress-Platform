@@ -133,6 +133,33 @@ def test_ai_suggest_requires_citizen_role(authorities):
     assert resp.status_code == 403
 
 
+@override_settings(USE_REMOTE_AI_SERVICE=False)
+def test_ai_suggest_bangla_hospital_bribe_returns_nonempty_card(db):
+    """The exact Bangla grievance must return HTTP 200 and a NON-EMPTY routing card.
+
+    The card renders even when the classifier/geo cannot firmly pin the text
+    (generic defaults + a source badge) — it must never come back blank.
+    """
+    citizen = User.objects.create_user(
+        username="c_ai_hospital", password=PW, account_type=User.AccountType.CITIZEN, is_active=True
+    )
+    bangla = (
+        "সরকারি হাসপাতালে বিনামূল্যের ওষুধ বাইরে বিক্রি করা হচ্ছে এবং "
+        "বেড পেতে কর্মচারীরা 7000 টাকা ঘুষ নিচ্ছেন"
+    )
+    resp = _client(citizen).post(
+        reverse("portal:htmx-ai-suggest"),
+        {"raw_text_bn": bangla, "raw_text_en": ""},
+    )
+    assert resp.status_code == 200
+    html = resp.content.decode("utf-8").strip()
+    assert html, "AI routing suggestion HTML must be non-empty"
+    assert "AI routing suggestion" in html or "এআই রাউটিং পরামর্শ" in html
+    assert ("Local Fallback" in html or "Modal AI" in html), "must show a source badge"
+    assert ("Confidence" in html or "আস্থা" in html), "must show a confidence %"
+    assert ("Priority" in html or "অগ্রাধিকার" in html), "must show priority/urgency"
+
+
 # ---------------------------------------------------------------------------
 # 2. The 5 authority roles reach /authority/ and see ONLY their scope
 # ---------------------------------------------------------------------------

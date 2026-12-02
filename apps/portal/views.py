@@ -807,51 +807,83 @@ def _build_ai_suggestion(text_bn, text_en, lat, lon, admin_geo_code):
         clarifying = data.get("clarifying_questions") or []
         admin_geo_code = admin_geo_code or (data.get("geo_ner") or {}).get("bbs_geo_code", "")
         backend = "modal-ai"
+        source_label = "Modal AI"
     else:
-        clf = HierarchicalMultiLabelClassifier().classify(text_bn=text_bn, text_en=text_en)
-        top = clf.predictions[0] if clf.predictions else None
-        ministry_code = top.ministry_code if top else ""
-        agency_code = top.agency_code if top else ""
-        category_code = top.category_code if top else ""
-        confidence = clf.top_confidence
-        urgency = top.urgency_tier if top else "P3"
-        clarifying = clf.clarifying_questions
         backend = "local-keyword"
+        source_label = "Local Fallback"
+        ministry_code = agency_code = category_code = ""
+        urgency, confidence, clarifying = "P3", 0.0, []
+        try:
+            clf = HierarchicalMultiLabelClassifier().classify(text_bn=text_bn, text_en=text_en)
+            top = clf.predictions[0] if clf.predictions else None
+            if top is not None:
+                ministry_code = top.ministry_code
+                agency_code = top.agency_code
+                category_code = top.category_code
+                urgency = top.urgency_tier or "P3"
+            confidence = float(clf.top_confidence or 0.0)
+            clarifying = list(clf.clarifying_questions or [])
+        except Exception:  # noqa: BLE001 — a classifier error must never break the page
+            pass
 
-    conf_pct = max(0, min(100, int(round(float(confidence) * 100))))
-    juris = infer_jurisdiction(
-        admin_geo_code=admin_geo_code, agency_code=agency_code, category_code=category_code
-    )
+    conf_pct = max(0, min(100, int(round(float(confidence or 0.0) * 100))))
+    try:
+        juris = infer_jurisdiction(
+            admin_geo_code=admin_geo_code, agency_code=agency_code, category_code=category_code
+        )
+    except Exception:  # noqa: BLE001
+        juris = {"tier": "", "en": "Local authority (confirm exact location)",
+                 "bn": "স্থানীয় কর্তৃপক্ষ (অবস্থান নিশ্চিত করুন)"}
     return {
         "ministry_code": ministry_code,
         "ministry_en": ministry_name(ministry_code, "en"),
         "ministry_bn": ministry_name(ministry_code, "bn"),
         "agency_code": agency_code,
+        "category": category_code or agency_code or "GENERAL",
         "jurisdiction": juris,
         "urgency": urgency or "P3",
         "confidence": conf_pct,
         "clarifying": list(clarifying)[:2],
         "low_confidence": conf_pct < 60 or not ministry_code,
         "backend": backend,
-        "has_result": bool(ministry_code or juris.get("tier")),
+        "source_label": source_label,
+        # Always render a card (generic defaults if needed) so the citizen always
+        # gets visible feedback on HTTP 200 — never a blank response.
+        "has_result": True,
     }
 
 
 @require_portal_roles(PortalRole.CITIZEN, PortalRole.WHISTLEBLOWER)
 @require_POST
 def htmx_ai_suggest(request):
-    """Live AI routing suggestion as the citizen types (debounced, >= 12 chars)."""
+    """Live AI routing suggestion (debounced auto + manual 'Check AI Routing').
+
+    Always returns HTTP 200: an empty body for too-short input, otherwise a
+    routing card. Never 500s — the remote Modal call and the local classifier
+    both fall back gracefully in ``_build_ai_suggestion``, and this view adds a
+    final safety net so an unexpected error still returns a usable card.
+    """
     text_bn = (request.POST.get("raw_text_bn") or "").strip()
     text_en = (request.POST.get("raw_text_en") or "").strip()
     if len(text_bn) + len(text_en) < 12:
         return HttpResponse("")
-    suggestion = _build_ai_suggestion(
-        text_bn,
-        text_en,
-        _to_float(request.POST.get("lat")),
-        _to_float(request.POST.get("lon")),
-        (request.POST.get("admin_geo_code") or "").strip(),
-    )
+    try:
+        suggestion = _build_ai_suggestion(
+            text_bn,
+            text_en,
+            _to_float(request.POST.get("lat")),
+            _to_float(request.POST.get("lon")),
+            (request.POST.get("admin_geo_code") or "").strip(),
+        )
+    except Exception:  # noqa: BLE001 — last-resort safety net; never return a 500
+        suggestion = {
+            "ministry_code": "", "ministry_en": ministry_name("", "en"),
+            "ministry_bn": ministry_name("", "bn"), "agency_code": "", "category": "GENERAL",
+            "jurisdiction": {"tier": "", "en": "Local authority (confirm exact location)",
+                             "bn": "স্থানীয় কর্তৃপক্ষ (অবস্থান নিশ্চিত করুন)"},
+            "urgency": "P3", "confidence": 0, "clarifying": [], "low_confidence": True,
+            "backend": "local-keyword", "source_label": "Local Fallback", "has_result": True,
+        }
     return render(request, "portal/partials/ai_suggestion_card.html", {"s": suggestion})
 
 

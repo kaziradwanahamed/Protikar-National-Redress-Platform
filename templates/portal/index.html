@@ -42,13 +42,13 @@
           <div>
             <label class="block text-xs font-medium text-ink-secondary mb-1.5">Description (Bangla)</label>
             <textarea name="raw_text_bn" x-model="textBn"
-                      @input.debounce.700ms="checkDuplicates(); checkAiRouting()" @paste.debounce.400ms="checkAiRouting()" @change="checkAiRouting()"
+                      @input.debounce.800ms="checkDuplicates(); checkAiRouting()" @paste.debounce.400ms="checkAiRouting()" @change="checkAiRouting()"
                       rows="3" placeholder="মিরপুর ১০ নম্বরে ওয়াসার পাইপ ফেটে গেছে..." class="w-full rounded-lg border border-hairline bg-surface px-3 py-2 text-sm text-ink focus:outline-none focus:border-civic"></textarea>
           </div>
           <div>
             <label class="block text-xs font-medium text-ink-secondary mb-1.5">Description (English)</label>
             <textarea name="raw_text_en" x-model="textEn"
-                      @input.debounce.700ms="checkDuplicates(); checkAiRouting()" @paste.debounce.400ms="checkAiRouting()" @change="checkAiRouting()"
+                      @input.debounce.800ms="checkDuplicates(); checkAiRouting()" @paste.debounce.400ms="checkAiRouting()" @change="checkAiRouting()"
                       rows="3" placeholder="Describe the civic issue, road, utility pole, or office..." class="w-full rounded-lg border border-hairline bg-surface px-3 py-2 text-sm text-ink focus:outline-none focus:border-civic"></textarea>
           </div>
         </div>
@@ -652,22 +652,36 @@
       async checkAiRouting() {
         const box = document.getElementById("ai-suggestion-box");
         if (!box) return;
+        const L = "{{ portal_lang }}";
         const text = ((this.textBn || "") + " " + (this.textEn || "")).trim();
         if (text.length < 12) { box.innerHTML = ""; return; }
+        const unavailable = (L === "bn")
+          ? "এআই রাউটিং এখন পাওয়া যাচ্ছে না — আবার চেষ্টা করুন।"
+          : "AI routing is unavailable right now — please try again.";
+        // Visible loading state (Modal AI can take a few seconds on a cold start).
+        box.innerHTML = '<div class="mt-3 flex items-center gap-2 rounded-lg border border-civic/30 bg-civic-tint/20 px-3 py-2 text-xs text-civic" role="status" aria-live="polite">'
+          + '<span class="inline-block w-3.5 h-3.5 rounded-full border-2 border-civic/40 border-t-civic animate-spin"></span>'
+          + (L === "bn" ? "এআই দিয়ে বিশ্লেষণ করা হচ্ছে..." : "Analyzing with AI...") + '</div>';
         try {
+          const pick = (n) => { const el = document.querySelector('[name="' + n + '"]'); return el ? (el.value || "") : ""; };
           const fd = new FormData();
           fd.append("raw_text_bn", this.textBn || "");
           fd.append("raw_text_en", this.textEn || "");
           fd.append("lat", this.lat || "");
           fd.append("lon", this.lon || "");
-          const geoInp = document.querySelector('input[name="admin_geo_code"]');
-          fd.append("admin_geo_code", geoInp ? geoInp.value : "");
+          fd.append("admin_geo_code", pick("admin_geo_code"));
+          fd.append("division", pick("division"));
+          fd.append("district", pick("district"));
           const csrf = (document.cookie.match(/(^| )csrftoken=([^;]+)/) || [])[2] || "";
           const res = await fetch("{% url 'portal:htmx-ai-suggest' %}", {
             method: "POST", body: fd, headers: { "X-CSRFToken": csrf }
           });
-          box.innerHTML = res.ok ? await res.text() : "";
-        } catch (_e) { /* keep the previous suggestion on transient errors */ }
+          box.innerHTML = res.ok
+            ? await res.text()
+            : '<div class="mt-3 rounded-lg border border-hairline bg-canvas px-3 py-2 text-xs text-ink-muted">' + unavailable + '</div>';
+        } catch (_e) {
+          box.innerHTML = '<div class="mt-3 rounded-lg border border-hairline bg-canvas px-3 py-2 text-xs text-ink-muted">' + unavailable + '</div>';
+        }
       },
       initGoogleMap() {
         if (this.gmap) return;
