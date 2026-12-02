@@ -50,11 +50,11 @@ RUN mkdir -p /app/staticfiles /app/media \
     && chown -R app:app /app /app/staticfiles /app/media
 
 USER app
-EXPOSE 8000
+EXPOSE 10000
 
 HEALTHCHECK --interval=30s --timeout=5s --start-period=45s --retries=3 \
-    CMD curl -fsS "http://127.0.0.1:${PORT:-8000}/healthz/" || exit 1
+    CMD curl -fsS "http://127.0.0.1:${PORT:-10000}/healthz/" || exit 1
 
 # Render Docker Web Service entrypoint: migrate + collectstatic + Gunicorn on $PORT.
 # docker-compose overrides this with a Daphne/ASGI command for local websockets.
-CMD ["bash", "render_start.sh"]
+CMD ["./render_start.sh"]

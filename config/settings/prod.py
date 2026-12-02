@@ -1,7 +1,15 @@
+import os
+
 from config.settings.base import *  # noqa: F401, F403
-from config.settings.base import ALLOWED_HOSTS, env
+from config.settings.base import ALLOWED_HOSTS, SECRET_KEY, env
 
 DEBUG = False
+
+# Production secret from the environment. The base value is a safe fallback used
+# ONLY so the Docker `collectstatic` build step (which runs before env injection)
+# can still import settings; Render injects DJANGO_SECRET_KEY/SECRET_KEY at runtime.
+SECRET_KEY = os.environ.get("DJANGO_SECRET_KEY") or os.environ.get("SECRET_KEY") or SECRET_KEY
+
 SECURE_PROXY_SSL_HEADER = ("HTTP_X_FORWARDED_PROTO", "https")
 SESSION_COOKIE_SECURE = True
 CSRF_COOKIE_SECURE = True
@@ -12,9 +20,10 @@ X_FRAME_OPTIONS = "DENY"
 
 # Render.com host and CSRF trust (RENDER_EXTERNAL_HOSTNAME is injected by Render)
 RENDER_EXTERNAL_HOSTNAME = env("RENDER_EXTERNAL_HOSTNAME", default="")
-RENDER_ALLOWED_HOSTS = [".onrender.com"]
+RENDER_ALLOWED_HOSTS = [".onrender.com", "localhost", "127.0.0.1"]
 if RENDER_EXTERNAL_HOSTNAME:
     RENDER_ALLOWED_HOSTS.append(RENDER_EXTERNAL_HOSTNAME)
+# base.ALLOWED_HOSTS already carries any comma-separated DJANGO_ALLOWED_HOSTS env var.
 ALLOWED_HOSTS = list(dict.fromkeys([*ALLOWED_HOSTS, *RENDER_ALLOWED_HOSTS]))
 
 RENDER_TRUSTED_ORIGINS = ["https://*.onrender.com"]
@@ -26,19 +35,13 @@ CSRF_TRUSTED_ORIGINS = list(
 
 # ---------------------------------------------------------------------------
 # Static files via WhiteNoise (no external CDN/bucket needed on Render).
-# The WhiteNoiseMiddleware + CompressedManifestStaticFilesStorage are wired in
-# base.py; here we set the production caching headers for the hashed assets.
+# CompressedStaticFilesStorage (NOT the hashed-manifest variant): a missing
+# source map or asset can never raise an HTTP 500 at request time, and there is
+# no manifest lookup to fail. WHITENOISE_MANIFEST_STRICT=False is belt-and-braces.
 # ---------------------------------------------------------------------------
 STORAGES["staticfiles"] = {  # noqa: F405  (STORAGES provided by base via * import)
-    "BACKEND": "whitenoise.storage.CompressedManifestStaticFilesStorage",
+    "BACKEND": "whitenoise.storage.CompressedStaticFilesStorage",
 }
-# Hashed filenames are content-addressed, so they can be cached immutably.
-WHITENOISE_MAX_AGE = 31536000  # 1 year
-
-# A static asset missing from the hashed manifest must NEVER raise an HTTP 500 in
-# production. Non-strict mode degrades gracefully (serves the unhashed name)
-# instead of raising, and also keeps `collectstatic` from failing on an
-# unresolved url() reference inside a CSS/JS file.
 WHITENOISE_MANIFEST_STRICT = False
 
 # ---------------------------------------------------------------------------

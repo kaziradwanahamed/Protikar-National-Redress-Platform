@@ -1,7 +1,10 @@
 __pycache__/
 *.py[cod]
 *.sqlite3
+db.sqlite3
 .env
+.env.*
+!.env.example
 .venv/
 venv/
 staticfiles/
@@ -10,7 +13,12 @@ media/
 .ruff_cache/
 .DS_Store
 
-# Trained JanataVoice AI models (~197MB) — deployed to Modal from local,
-# never pushed to GitHub. Django reaches the AI service over HTTP.
+# Trained AI model weights & archives — deployed to Modal from local, never
+# pushed to GitHub (avoids the 100MB limit); Django reaches the AI over HTTP.
 *.joblib
+*.pt
+*.pth
+*.onnx
+*.zip
 ai_service/models/*.joblib
+ai_service/models/*.pt

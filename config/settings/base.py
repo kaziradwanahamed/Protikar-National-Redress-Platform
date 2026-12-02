@@ -120,6 +120,9 @@ if DATABASE_URL:
     # server-side prepared statements don't survive it, so disable auto-prepare.
     if "-pooler." in DATABASE_URL:
         _db_options.setdefault("prepare_threshold", None)
+        # Neon PgBouncer transaction pooling: don't pin long-lived server-side
+        # connections (the pooler recycles them), so disable Django persistence.
+        DATABASES["default"]["CONN_MAX_AGE"] = 0
 
 AUTH_USER_MODEL = "accounts.User"
 
