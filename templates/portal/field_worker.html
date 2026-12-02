@@ -16,7 +16,7 @@
     </span>
   </section>
 
-  <!-- Live 100m Geofence Verification Map -->
+  <!-- Live 10 km Geofence Verification Map -->
   <section class="bg-surface border border-hairline rounded-xl p-5 space-y-4">
     <div>
       <label class="block text-xs font-medium text-ink-secondary mb-1.5">Assigned complaint</label>
@@ -34,16 +34,16 @@
       </select>
     </div>
 
-    <!-- Compact Google Map (or CartoDB fallback) with 100m Circle & Live Worker Position -->
+    <!-- Leaflet map (keyless Esri + OSM fallback) with 10 km geofence circle & live worker position -->
     <div class="space-y-2">
       <div class="flex flex-wrap items-center justify-between gap-2">
-        <span class="text-xs font-medium text-ink">100m Geofence Verification Map</span>
+        <span class="text-xs font-medium text-ink">10 km Geofence Verification Map</span>
         <span class="px-2.5 py-0.5 rounded-md font-mono text-xs tabular-nums"
-          :class="distanceMeters <= 100 ? 'bg-civic-tint text-civic' : 'bg-crimson-tint text-crimson'"
-          x-text="Math.round(distanceMeters) + 'm away — ' + (distanceMeters <= 100 ? 'Within 100m Gate' : 'Outside 100m Gate')">
+          :class="distanceMeters <= 10000 ? 'bg-civic-tint text-civic' : 'bg-crimson-tint text-crimson'"
+          x-text="distanceLabel()">
         </span>
       </div>
-      <div id="field-geofence-map" class="h-52 w-full rounded-lg border border-hairline z-10"></div>
+      <div id="field-geofence-map" class="w-full rounded-lg border border-hairline z-10" style="height: 300px; width: 100%;"></div>
       <div class="flex flex-wrap items-center justify-between gap-2 text-xs">
         <span class="font-mono text-ink-muted tabular-nums" x-text="'Worker GPS: ' + gpsLat + ', ' + gpsLon"></span>
         <div class="flex gap-2">
@@ -217,6 +217,11 @@
         );
         this.syncMapOverlays();
       },
+      distanceLabel() {
+        const d = this.distanceMeters;
+        const human = d < 1000 ? (Math.round(d) + ' m') : ((d / 1000).toFixed(1) + ' km');
+        return human + ' away — ' + (d <= 10000 ? 'Within 10 km Gate' : 'Outside 10 km Gate');
+      },
       syncMapOverlays() {
         const inc = { lat: this.incidentLat, lng: this.incidentLon };
         const wrk = { lat: Number(this.gpsLat), lng: Number(this.gpsLon) };
@@ -224,23 +229,46 @@
           this.gIncident.setPosition(inc);
           this.gCircle.setCenter(inc);
           this.gWorker.setPosition(wrk);
-          this.gmap.panTo(inc);
+          this.gmap.fitBounds(this.gCircle.getBounds());
         } else if (this.lmap && this.lIncident && this.lWorker && this.lCircle) {
           this.lIncident.setLatLng([inc.lat, inc.lng]);
           this.lCircle.setLatLng([inc.lat, inc.lng]);
           this.lWorker.setLatLng([wrk.lat, wrk.lng]);
-          this.lmap.setView([inc.lat, inc.lng], 17);
+          this.lmap.invalidateSize();
+          this.lmap.fitBounds(this.lCircle.getBounds(), { padding: [20, 20] });
         }
       },
       initFallbackLeaflet() {
         if (this.lmap) return;
-        this.lmap = L.map("field-geofence-map").setView([this.incidentLat, this.incidentLon], 17);
-        L.tileLayer("https://server.arcgisonline.com/ArcGIS/rest/services/World_Street_Map/MapServer/tile/{z}/{y}/{x}", {
+        const inc = [this.incidentLat, this.incidentLon];
+        const wrk = [Number(this.gpsLat), Number(this.gpsLon)];
+        this.lmap = L.map("field-geofence-map");
+        // Keyless Esri World Street Map, with OpenStreetMap fallback on tile error.
+        const esri = L.tileLayer("https://server.arcgisonline.com/ArcGIS/rest/services/World_Street_Map/MapServer/tile/{z}/{y}/{x}", {
           maxZoom: 19, attribution: "Tiles &copy; Esri"
         }).addTo(this.lmap);
-        this.lIncident = L.marker([this.incidentLat, this.incidentLon]).bindPopup("Incident Pin").addTo(this.lmap);
-        this.lCircle = L.circle([this.incidentLat, this.incidentLon], { color: "#0F5C43", fillColor: "#0F5C43", fillOpacity: 0.14, radius: 100 }).addTo(this.lmap);
-        this.lWorker = L.circleMarker([Number(this.gpsLat), Number(this.gpsLon)], { radius: 7, color: "#1D4ED8", fillColor: "#3B82F6", fillOpacity: 0.9 }).bindPopup("Field Worker Live GPS").addTo(this.lmap);
+        let fellBack = false;
+        esri.on("tileerror", () => {
+          if (fellBack) return;
+          fellBack = true;
+          L.tileLayer("https://tile.openstreetmap.org/{z}/{x}/{y}.png", {
+            maxZoom: 19, attribution: "&copy; OpenStreetMap contributors"
+          }).addTo(this.lmap);
+        });
+        this.lIncident = L.marker(inc).bindPopup("Incident Location").addTo(this.lmap);
+        this.lWorker = L.circleMarker(wrk, {
+          radius: 8, color: "#166534", fillColor: "#22C55E", fillOpacity: 0.9, weight: 2
+        }).bindPopup("Field Worker Live GPS").addTo(this.lmap);
+        this.lCircle = L.circle(inc, {
+          color: "#0F5C43", fillColor: "#0F5C43", fillOpacity: 0.12, weight: 2, radius: 10000
+        }).addTo(this.lmap);
+        this.lmap.fitBounds(this.lCircle.getBounds(), { padding: [20, 20] });
+        setTimeout(() => {
+          if (this.lmap) {
+            this.lmap.invalidateSize();
+            this.lmap.fitBounds(this.lCircle.getBounds(), { padding: [20, 20] });
+          }
+        }, 200);
       },
       initGoogleMap() {
         const inc = { lat: this.incidentLat, lng: this.incidentLon };
@@ -250,13 +278,14 @@
         });
         this.gIncident = new google.maps.Marker({ position: inc, map: this.gmap, title: "Incident Location" });
         this.gCircle = new google.maps.Circle({
-          map: this.gmap, center: inc, radius: 100,
+          map: this.gmap, center: inc, radius: 10000,
           strokeColor: "#0F5C43", strokeOpacity: 0.85, strokeWeight: 2, fillColor: "#0F5C43", fillOpacity: 0.15
         });
         this.gWorker = new google.maps.Marker({
           position: wrk, map: this.gmap, title: "Field Worker Live GPS",
-          icon: { path: google.maps.SymbolPath.CIRCLE, scale: 8, fillColor: "#2563EB", fillOpacity: 1, strokeColor: "#FFFFFF", strokeWeight: 2 }
+          icon: { path: google.maps.SymbolPath.CIRCLE, scale: 8, fillColor: "#16A34A", fillOpacity: 1, strokeColor: "#FFFFFF", strokeWeight: 2 }
         });
+        this.gmap.fitBounds(this.gCircle.getBounds());
       },
       updateSelectedIncident(evt) {
         const opt = evt.target.selectedOptions[0];

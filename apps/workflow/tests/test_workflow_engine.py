@@ -120,6 +120,46 @@ class WorkflowGovernanceEngineTests(TestCase):
         self.assertEqual(fw_assign.due_at, expected_70)
         self.assertEqual(self.complaint.status, Complaint.ComplaintStatus.IN_PROGRESS)
 
+    def test_geofence_allows_5km_rejects_over_10km(self):
+        """10 km geofence gate: a ~5 km 'After' photo succeeds (the old 100 m rule
+        would have blocked it) while a >10 km photo is rejected."""
+        TieredSLAService.route_complaint(
+            complaint=self.complaint, target_seat_id=self.gro_seat.doptor_seat_id
+        )
+        TieredSLAService.assign_field_worker(
+            complaint=self.complaint,
+            supervisor_seat_id=self.sup_seat.doptor_seat_id,
+            field_worker_seat_id=self.fw_seat.doptor_seat_id,
+            actor_id="OFF-SUP-1",
+        )
+        inc = self.complaint.geo_point  # x = lon, y = lat
+
+        # >10 km away -> rejected by the geofence gate.
+        with self.assertRaises(WorkflowTransitionError):
+            GrievanceWorkflowEngine.submit_resolution_for_verification(
+                complaint=self.complaint,
+                submitted_by_seat=self.fw_seat.doptor_seat_id,
+                supervisor_signoff_seat=self.sup_seat.doptor_seat_id,
+                work_summary="Resolved from a location well outside the geofence.",
+                after_photo_urls=["https://minio.local/after-15km.jpg"],
+                after_lon=inc.x + 0.15, after_lat=inc.y,  # ~15 km east
+                actor_id="OFF-SUP-1",
+            )
+
+        # ~5 km away -> accepted (would have FAILED under the old 100 m gate).
+        report = GrievanceWorkflowEngine.submit_resolution_for_verification(
+            complaint=self.complaint,
+            submitted_by_seat=self.fw_seat.doptor_seat_id,
+            supervisor_signoff_seat=self.sup_seat.doptor_seat_id,
+            work_summary="Resolved and signed off from the field office ~5 km away.",
+            after_photo_urls=["https://minio.local/after-5km.jpg"],
+            after_lon=inc.x + 0.045, after_lat=inc.y,  # ~4.6 km east at this latitude
+            actor_id="OFF-SUP-1",
+        )
+        self.assertGreater(report.gps_verified_dist_m, 100.0)      # old 100 m gate would block
+        self.assertLessEqual(report.gps_verified_dist_m, 10000.0)  # within the new 10 km gate
+        self.assertEqual(self.complaint.status, Complaint.ComplaintStatus.PENDING_CITIZEN_VERIFY)
+
     def test_two_key_gate_blocks_far_gps_and_allows_near_gps_then_citizen_accept(self):
         TieredSLAService.route_complaint(
             complaint=self.complaint, target_seat_id=self.gro_seat.doptor_seat_id
@@ -137,7 +177,7 @@ class WorkflowGovernanceEngineTests(TestCase):
                 RoleLevel.FIELD_WORKER, Complaint.ComplaintStatus.CLOSED
             )
 
-        # Photo > 100m away must fail
+        # Photo > 10 km away must fail (the geofence gate is now 10 km, not 100 m).
         with self.assertRaises(WorkflowTransitionError):
             GrievanceWorkflowEngine.submit_resolution_for_verification(
                 complaint=self.complaint,
@@ -145,8 +185,8 @@ class WorkflowGovernanceEngineTests(TestCase):
                 supervisor_signoff_seat=self.sup_seat.doptor_seat_id,
                 work_summary="Repaired broken pipe and resurfaced road.",
                 after_photo_urls=["https://minio.local/after-far.jpg"],
-                after_lon=90.4200,
-                after_lat=23.7980,
+                after_lon=self.complaint.geo_point.x + 0.12,  # ~12 km east -> outside 10 km
+                after_lat=self.complaint.geo_point.y,
                 actor_id="OFF-SUP-1",
             )
 

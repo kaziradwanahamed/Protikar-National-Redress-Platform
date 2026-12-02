@@ -101,7 +101,7 @@ def _haversine_meters(lon1: float, lat1: float, lon2: float, lat2: float) -> flo
 class GrievanceWorkflowEngine:
     """Enforces statutory transitions, Two-Key verification, transfer caps, and officer fairness."""
 
-    MAX_RESOLUTION_GPS_DISTANCE_M = 100.0
+    MAX_RESOLUTION_GPS_DISTANCE_M = 10000.0  # 10 km geofence gate (was 100 m)
     MAX_TRANSFERS = 2
 
     @staticmethod
@@ -120,7 +120,7 @@ class GrievanceWorkflowEngine:
         """
         if complaint.geo_point is None:
             raise WorkflowTransitionError(
-                "Complaint lacks geo_point; cannot run 100m PostGIS resolution gate."
+                "Complaint lacks geo_point; cannot run the 10 km PostGIS resolution gate."
             )
         photo_point = Point(float(after_lon), float(after_lat), srid=4326)
         annotated = (
@@ -180,8 +180,8 @@ class GrievanceWorkflowEngine:
         distance_m = cls.compute_postgis_distance_m(complaint, after_lon, after_lat)
         if distance_m > cls.MAX_RESOLUTION_GPS_DISTANCE_M:
             raise WorkflowTransitionError(
-                f"Two-Key GPS Gate failed: 'After' photo is {distance_m}m from complaint "
-                f"location (maximum allowed is {cls.MAX_RESOLUTION_GPS_DISTANCE_M}m)."
+                f"Two-Key GPS Gate failed: 'After' photo is {distance_m}m from the complaint "
+                f"location (maximum allowed is 10 km / {int(cls.MAX_RESOLUTION_GPS_DISTANCE_M)}m)."
             )
 
         report = ResolutionReport.objects.create(

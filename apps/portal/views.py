@@ -1683,7 +1683,7 @@ def htmx_officer_action(request, complaint_id):
 @require_portal_roles(PortalRole.FIELD_WORKER)
 @require_GET
 def field_worker_view(request):
-    """Mobile-responsive Field Worker view with 100m Geofence Google Map & real photo upload.
+    """Mobile-responsive Field Worker view with 10 km Geofence map & real photo upload.
 
     RBAC: Field Workers only (Super Admin bypasses). Assignment Isolation —
     a field worker only sees tickets actively assigned to their own seat.
@@ -1900,7 +1900,7 @@ def htmx_resolution_review(request, report_id):
 @require_portal_roles(PortalRole.FIELD_WORKER)
 @require_POST
 def htmx_field_submit_resolution(request):
-    """Real Field Worker multipart photo upload + 100m PostGIS gate -> PENDING_CITIZEN_VERIFY.
+    """Real Field Worker multipart photo upload + 10 km PostGIS gate -> PENDING_CITIZEN_VERIFY.
 
     RBAC: Assignment Isolation — a field worker may only submit a resolution for a
     ticket actively assigned to their own seat (HTTP 403 otherwise), and the
@@ -1990,7 +1990,7 @@ def htmx_field_submit_resolution(request):
         ok = True
         msg = (
             f"Resolution submitted for {complaint.tracking_code} "
-            f"(PostGIS distance: {report.gps_verified_dist_m}m ≤ 100m). "
+            f"(PostGIS distance: {report.gps_verified_dist_m}m — within the 10 km gate). "
             f"Now RESOLVED_PENDING — awaiting Command/Authority approval."
         )
     except (WorkflowTransitionError, WorkflowPermissionError, ValueError) as exc:
