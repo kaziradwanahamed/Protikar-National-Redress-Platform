@@ -1,0 +1,119 @@
+{% extends "portal/base.html" %}
+{% block title %}{% if portal_lang == 'bn' %}অভিযোগ ট্র্যাকার{% else %}Complaint Tracker{% endif %} · {{ t.brand_title }}{% endblock %}
+{% block content %}
+<div class="max-w-4xl mx-auto space-y-6">
+  <div>
+    <h1 class="text-xl font-semibold text-ink">{% if portal_lang == 'bn' %}অভিযোগ ট্র্যাকার{% else %}Complaint Tracker{% endif %}</h1>
+    <p class="text-sm text-ink-secondary mt-1">{% if portal_lang == 'bn' %}যেকোনো অভিযোগের ট্র্যাকিং কোড দিয়ে বর্তমান অবস্থা, দায়িত্বপ্রাপ্ত দপ্তর ও সম্পূর্ণ সময়রেখা দেখুন।{% else %}Look up any complaint by its tracking code to see live status, the responsible office, and a full timeline.{% endif %}</p>
+  </div>
+
+  <form method="get" action="{% url 'portal:track' %}" class="flex gap-2">
+    <input type="text" name="code" value="{{ code }}" placeholder="BD-2026-DHK-9000100" autocomplete="off"
+           class="flex-1 rounded-lg border border-hairline bg-surface px-3.5 py-2.5 text-sm font-mono text-ink focus:outline-none focus:border-civic">
+    <button type="submit" class="shrink-0 px-4 py-2.5 rounded-lg bg-civic text-white text-sm font-medium hover:bg-civic-hover transition-colors">
+      {% if portal_lang == 'bn' %}খুঁজুন{% else %}Track{% endif %}
+    </button>
+  </form>
+
+  {% if not_found %}
+  <div class="rounded-lg border border-amberwarn bg-amberwarn/10 px-4 py-3 text-sm text-amberwarn">
+    {% if portal_lang == 'bn' %}“{{ not_found }}” কোডে কোনো অভিযোগ পাওয়া যায়নি।{% else %}No complaint found for tracking code “{{ not_found }}”.{% endif %}
+  </div>
+  {% endif %}
+
+  {% if detail %}
+  {% with c=detail.complaint %}
+  <section class="rounded-xl border border-hairline bg-surface p-5">
+    <div class="flex items-start justify-between gap-3 mb-5">
+      <div>
+        <p class="font-mono text-sm font-semibold text-ink">{{ c.tracking_code }}</p>
+        <p class="text-xs text-ink-muted mt-0.5">{% if portal_lang == 'bn' %}দাখিল{% else %}Filed{% endif %}: {{ c.created_at|date:"M d, Y H:i" }}</p>
+      </div>
+      <span class="shrink-0 px-2.5 py-1 rounded-full text-xs font-medium {% if c.status == 'CLOSED' or c.status == 'CLOSED_ACCEPTED' or c.status == 'UNFOUNDED_CLEARED' %}bg-civic-tint text-civic{% elif c.status == 'REOPENED_REJECTED' or c.status == 'CONTESTED_BY_OFFICER' %}bg-crimson-tint text-crimson{% else %}bg-amberwarn/15 text-amberwarn{% endif %}">{{ detail.status_label }}</span>
+    </div>
+    <ol class="flex items-start gap-0 overflow-x-auto pb-1">
+      {% for step in detail.steps %}
+      <li class="flex-1 min-w-[88px] flex flex-col items-center text-center relative">
+        {% if not forloop.first %}<span class="absolute top-3.5 right-1/2 w-full h-0.5 {% if step.state == 'done' or step.state == 'active' %}bg-civic{% else %}bg-hairline{% endif %}"></span>{% endif %}
+        <span class="relative z-10 w-7 h-7 rounded-full flex items-center justify-center text-[11px] font-mono {% if step.state == 'done' %}bg-civic text-white{% elif step.state == 'active' %}bg-white border-2 border-civic text-civic{% else %}bg-canvas border border-hairline text-ink-muted{% endif %}">{% if step.state == 'done' %}✓{% else %}{{ forloop.counter }}{% endif %}</span>
+        <span class="mt-1.5 text-[10px] leading-tight {% if step.state == 'todo' %}text-ink-muted{% else %}text-ink-secondary font-medium{% endif %}">{{ step.label }}</span>
+      </li>
+      {% endfor %}
+    </ol>
+  </section>
+
+  <section class="grid grid-cols-2 sm:grid-cols-3 gap-3">
+    <div class="rounded-lg border border-hairline bg-surface p-3">
+      <p class="text-[10px] text-ink-muted">{% if portal_lang == 'bn' %}জরুরি স্তর{% else %}Urgency{% endif %}</p>
+      <p class="text-sm font-medium text-ink mt-0.5">{{ detail.urgency_label }}</p>
+    </div>
+    <div class="rounded-lg border border-hairline bg-surface p-3">
+      <p class="text-[10px] text-ink-muted">{% if portal_lang == 'bn' %}দায়িত্বপ্রাপ্ত দপ্তর / পদবি{% else %}Responsible Office / Seat{% endif %}</p>
+      <p class="text-sm font-medium text-ink mt-0.5 font-mono break-all">{% if detail.responsible %}{{ detail.responsible.doptor_office_id|default:"—" }} · {{ detail.responsible.doptor_seat_id }}{% else %}—{% endif %}</p>
+    </div>
+    <div class="rounded-lg border border-hairline bg-surface p-3">
+      <p class="text-[10px] text-ink-muted">{% if portal_lang == 'bn' %}নিযুক্ত মাঠকর্মী{% else %}Assigned Field Worker{% endif %}</p>
+      <p class="text-sm font-medium text-ink mt-0.5 font-mono break-all">{% if detail.field_seat %}{{ detail.field_seat.doptor_seat_id }}{% else %}—{% endif %}</p>
+    </div>
+    <div class="rounded-lg border border-hairline bg-surface p-3 col-span-2 sm:col-span-3">
+      <p class="text-[10px] text-ink-muted">{% if portal_lang == 'bn' %}এসএলএ সময়সীমা{% else %}SLA Deadline{% endif %}</p>
+      <p class="text-sm font-medium mt-0.5 {% if detail.sla_state == 'overdue' %}text-crimson{% else %}text-ink{% endif %}">
+        {% if detail.sla_deadline %}{{ detail.sla_deadline|date:"M d, Y H:i" }}{% if detail.sla_state == 'overdue' %} · {% if portal_lang == 'bn' %}{{ detail.sla_hours }} ঘণ্টা অতিক্রান্ত{% else %}{{ detail.sla_hours }}h overdue{% endif %}{% elif detail.sla_state == 'remaining' %} · {% if portal_lang == 'bn' %}{{ detail.sla_hours }} ঘণ্টা বাকি{% else %}{{ detail.sla_hours }}h remaining{% endif %}{% endif %}{% else %}—{% endif %}
+      </p>
+    </div>
+  </section>
+
+  <section class="rounded-lg border border-hairline bg-surface p-4">
+    <p class="text-[10px] text-ink-muted mb-1">{% if portal_lang == 'bn' %}অভিযোগের বিবরণ{% else %}Complaint description{% endif %}</p>
+    <p class="text-sm text-ink-secondary leading-relaxed whitespace-pre-line">{{ c.raw_text_en|default:c.raw_text_bn|default:"—" }}</p>
+  </section>
+
+  <section>
+    <h2 class="text-sm font-semibold text-ink mb-3">{% if portal_lang == 'bn' %}সময়রেখা{% else %}Timeline{% endif %}</h2>
+    {% if detail.events %}
+    <ol class="relative border-l border-hairline ml-2 space-y-4">
+      {% for e in detail.events %}
+      <li class="ml-4 relative">
+        <span class="absolute -left-[21px] top-1 w-2.5 h-2.5 rounded-full {% if e.kind == 'resolution' %}bg-civic{% elif e.kind == 'audit' %}bg-ink-muted{% else %}bg-amberwarn{% endif %}"></span>
+        <div class="flex items-center justify-between gap-2">
+          <span class="text-xs font-medium text-ink">{{ e.title }}</span>
+          <span class="font-mono text-[10px] text-ink-muted shrink-0">{{ e.ts|date:"M d H:i" }}</span>
+        </div>
+        {% if e.detail %}<p class="text-xs text-ink-secondary leading-snug mt-0.5 whitespace-pre-line">{{ e.detail }}</p>{% endif %}
+        {% if e.kind == 'resolution' %}<p class="font-mono text-[10px] text-ink-muted mt-0.5">{% if e.dist is not None %}GPS {{ e.dist }}m · {% endif %}{% if portal_lang == 'bn' %}অনুমোদন{% else %}Approval{% endif %}: {{ e.approval }} · {% if portal_lang == 'bn' %}নাগরিক{% else %}Citizen{% endif %}: {{ e.verdict }}</p>{% endif %}
+      </li>
+      {% endfor %}
+    </ol>
+    {% else %}
+    <p class="text-xs text-ink-muted">{% if portal_lang == 'bn' %}এখনও কোনো আপডেট নেই।{% else %}No updates recorded yet.{% endif %}</p>
+    {% endif %}
+  </section>
+  {% endwith %}
+
+  {% else %}
+  <section>
+    <h2 class="text-sm font-semibold text-ink mb-3">
+      {% if is_whistleblower %}{% if portal_lang == 'bn' %}ট্র্যাকিং কোড দিয়ে খুঁজুন{% else %}Look up by tracking code{% endif %}{% else %}{% if portal_lang == 'bn' %}আপনার সম্পর্কিত অভিযোগসমূহ{% else %}Your relevant complaints{% endif %}{% endif %}
+    </h2>
+    {% if is_whistleblower %}
+    <p class="text-xs text-ink-muted">{% if portal_lang == 'bn' %}গোপনীয়তা রক্ষায় গোপন তথ্যদাতার অভিযোগ কেবল ট্র্যাকিং কোড দিয়েই দেখা যাবে।{% else %}To protect anonymity, whistleblower complaints are viewable by tracking code only.{% endif %}</p>
+    {% elif quick_list %}
+    <div class="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+      {% for q in quick_list %}
+      <a href="{% url 'portal:track-detail' q.tracking_code %}" class="block rounded-lg border border-hairline bg-surface p-3 hover:border-civic/50 hover:bg-civic-tint/20 transition-colors">
+        <div class="flex items-center justify-between gap-2">
+          <span class="font-mono text-xs font-semibold text-ink">{{ q.tracking_code }}</span>
+          <span class="shrink-0 text-[10px] px-1.5 py-0.5 rounded-full bg-canvas border border-hairline text-ink-secondary">{{ q.urgency }}</span>
+        </div>
+        <p class="text-xs text-ink-secondary leading-snug mt-1">{{ q.summary }}</p>
+        <p class="text-[10px] text-ink-muted mt-1">{{ q.status_label }}</p>
+      </a>
+      {% endfor %}
+    </div>
+    {% else %}
+    <p class="text-xs text-ink-muted">{% if portal_lang == 'bn' %}আপনার সম্পর্কিত কোনো অভিযোগ নেই। উপরে ট্র্যাকিং কোড দিয়ে খুঁজুন।{% else %}No complaints in your scope yet — search by tracking code above.{% endif %}</p>
+    {% endif %}
+  </section>
+  {% endif %}
+</div>
+{% endblock %}

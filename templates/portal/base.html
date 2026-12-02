@@ -120,6 +120,7 @@
         {% if nav_permissions.can_access_field %}<a href="{% url 'portal:field-worker' %}" class="px-2.5 py-2 rounded-lg transition-colors {% if active_nav == 'field' %}bg-civic-tint text-civic font-medium{% else %}text-ink-secondary hover:bg-canvas{% endif %}">{{ t.nav_field }}</a>{% endif %}
         {% if nav_permissions.can_access_command %}<a href="{% url 'portal:command-center' %}" class="px-2.5 py-2 rounded-lg transition-colors {% if active_nav == 'command' %}bg-civic-tint text-civic font-medium{% else %}text-ink-secondary hover:bg-canvas{% endif %}">{{ t.nav_command }}</a>{% endif %}
         {% if nav_permissions.can_access_authority %}<a href="{% url 'portal:authority-dashboard' %}" class="px-2.5 py-2 rounded-lg transition-colors {% if active_nav == 'authority' %}bg-civic-tint text-civic font-medium{% else %}text-ink-secondary hover:bg-canvas{% endif %}">{{ nav_permissions.authority_label|default:"Authority" }}</a>{% endif %}
+        {% if request.user.is_authenticated %}<a href="{% url 'portal:track' %}" class="px-2.5 py-2 rounded-lg transition-colors {% if active_nav == 'track' %}bg-civic-tint text-civic font-medium{% else %}text-ink-secondary hover:bg-canvas{% endif %}">{{ t.nav_track }}</a>{% endif %}
         {% if nav_permissions.can_access_analytics %}<a href="{% url 'portal:analytics' %}" class="px-2.5 py-2 rounded-lg transition-colors {% if active_nav == 'analytics' %}bg-civic-tint text-civic font-medium{% else %}text-ink-secondary hover:bg-canvas{% endif %}">{{ t.nav_analytics }}</a>{% endif %}
       </nav>
 
@@ -144,11 +145,14 @@
               {% for n in recent_notifications %}
               <div class="px-4 py-2.5 text-xs space-y-1 {% if not n.is_read %}bg-civic-tint/30{% endif %}">
                 <div class="flex items-center justify-between gap-2">
-                  <span class="font-medium text-ink">{{ n.title }}</span>
+                  <span class="font-medium text-ink">{% if not n.is_read %}<span class="inline-block w-1.5 h-1.5 rounded-full bg-crimson align-middle mr-1" aria-label="unread"></span>{% endif %}{{ n.title }}</span>
                   <span class="font-mono text-[10px] px-1.5 py-0.5 rounded bg-canvas border border-hairline text-ink-secondary">{{ n.channel }}</span>
                 </div>
                 <p class="text-ink-secondary leading-snug">{{ n.message }}</p>
-                <p class="font-mono text-[10px] text-ink-muted">{{ n.sms_dispatch_status }} · {{ n.created_at|date:"M d H:i" }}</p>
+                <div class="flex items-center justify-between gap-2">
+                  <span class="font-mono text-[10px] text-ink-muted">{{ n.sms_dispatch_status }} · {{ n.created_at|date:"M d H:i" }}</span>
+                  {% if n.complaint %}<a href="{% url 'portal:track-detail' n.complaint.tracking_code %}" class="font-mono text-[10px] text-civic hover:underline shrink-0">{% if portal_lang == 'bn' %}ট্র্যাক{% else %}Track{% endif %} {{ n.complaint.tracking_code }} →</a>{% endif %}
+                </div>
               </div>
               {% empty %}
               <p class="px-4 py-6 text-center text-xs text-ink-muted">No notifications yet. Submit or update a grievance to trigger SMS &amp; Push alerts.</p>
@@ -195,6 +199,7 @@
       {% if nav_permissions.can_access_field %}<a href="{% url 'portal:field-worker' %}" class="px-2.5 py-1 rounded-md whitespace-nowrap {% if active_nav == 'field' %}bg-civic-tint text-civic font-medium{% else %}text-ink-secondary{% endif %}">{{ t.nav_field }}</a>{% endif %}
       {% if nav_permissions.can_access_command %}<a href="{% url 'portal:command-center' %}" class="px-2.5 py-1 rounded-md whitespace-nowrap {% if active_nav == 'command' %}bg-civic-tint text-civic font-medium{% else %}text-ink-secondary{% endif %}">{{ t.nav_command }}</a>{% endif %}
       {% if nav_permissions.can_access_authority %}<a href="{% url 'portal:authority-dashboard' %}" class="px-2.5 py-1 rounded-md whitespace-nowrap {% if active_nav == 'authority' %}bg-civic-tint text-civic font-medium{% else %}text-ink-secondary{% endif %}">{{ nav_permissions.authority_label|default:"Authority" }}</a>{% endif %}
+      {% if request.user.is_authenticated %}<a href="{% url 'portal:track' %}" class="px-2.5 py-1 rounded-md whitespace-nowrap {% if active_nav == 'track' %}bg-civic-tint text-civic font-medium{% else %}text-ink-secondary{% endif %}">{{ t.nav_track }}</a>{% endif %}
       {% if nav_permissions.can_access_analytics %}<a href="{% url 'portal:analytics' %}" class="px-2.5 py-1 rounded-md whitespace-nowrap {% if active_nav == 'analytics' %}bg-civic-tint text-civic font-medium{% else %}text-ink-secondary{% endif %}">{{ t.nav_analytics }}</a>{% endif %}
     </div>
   </header>

@@ -55,6 +55,7 @@ from apps.accounts.rbac import (
     get_controlled_seat_ids,
     get_portal_role,
     officer_can_act_on_complaint,
+    owned_uct_hashes,
     portal_session_uct_hash,
     primary_workspace_url,
     registration_user_fields,
@@ -1257,6 +1258,153 @@ def htmx_track_complaint(request):
     )
 
 
+# ===========================================================================
+# Universal Complaint Tracker (/track/) — available to ALL authenticated roles
+# ===========================================================================
+_TRACK_STEPS = (
+    ("SUBMITTED", "Submitted", "দাখিলকৃত"),
+    ("ROUTED", "AI Triaged & Routed", "এআই রাউটিং"),
+    ("ASSIGNED", "Assigned", "দায়িত্ব বরাদ্দ"),
+    ("IN_PROGRESS", "In Progress", "কার্যক্রম চলমান"),
+    ("REVIEW", "Resolution Review", "সমাধান পর্যালোচনা"),
+    ("CLOSED", "Resolved / Closed", "নিষ্পত্তি"),
+)
+_STATUS_STEP = {
+    "SUBMITTED": 0,
+    "TRIAGED": 1, "ROUTED": 1, "TRANSFERRED": 1, "ARBITRATION_LOCKED": 1,
+    "ARBITRATION": 1, "MERGED_DUPLICATE": 1,
+    "ASSIGNED": 2,
+    "IN_PROGRESS": 3, "ON_HOLD_PROCUREMENT": 3, "ON_HOLD": 3,
+    "DISASTER_SLA_SUSPENDED": 3, "DISASTER_FROZEN": 3,
+    "CONTESTED_BY_OFFICER": 3, "REOPENED_REJECTED": 3,
+    "RESOLVED_PENDING": 4, "PENDING_CITIZEN_VERIFY": 4,
+    "CLOSED": 5, "CLOSED_ACCEPTED": 5, "UNFOUNDED_CLEARED": 5,
+}
+
+
+def _tracker_quicklist(request, role):
+    """Role-scoped quick list of relevant complaints (never leaks out of scope)."""
+    base = Complaint.objects.exclude(status=Complaint.ComplaintStatus.MERGED_DUPLICATE)
+    if role in (PortalRole.SUPER_ADMIN, PortalRole.COMMAND):
+        qs = base
+    elif role == PortalRole.AUTHORITY_OFFICER:
+        qf = jurisdiction_filter(request.user)
+        qs = base.filter(qf) if qf is not None else base.none()
+    elif role == PortalRole.FIELD_WORKER:
+        seat = getattr(request.user, "doptor_seat_id", "") or "__none__"
+        qs = base.filter(assignments__doptor_seat_id=seat, assignments__is_active=True).distinct()
+    elif role == PortalRole.OFFICER:
+        seats = get_controlled_seat_ids(request.user) or {"__none__"}
+        qs = base.filter(assignments__doptor_seat_id__in=seats, assignments__is_active=True).distinct()
+    elif role == PortalRole.CITIZEN:
+        qs = base.filter(citizen_uct_hash__in=owned_uct_hashes(request))
+    else:
+        qs = base.none()  # Whistleblower (and any other): lookup by tracking code only
+    return list(qs.order_by("-created_at")[:15])
+
+
+def _build_tracker_detail(complaint, lang):
+    """Stepper + key details + merged timeline. Pseudonymous: never renders any
+    citizen/whistleblower identity (only the complaint, offices, seats, events)."""
+    now = timezone.now()
+    active = list(complaint.assignments.filter(is_active=True))
+    responsible = next(
+        (a for a in active if a.role_level in (RoleLevel.GRO, RoleLevel.SUPERVISOR, RoleLevel.APPELLATE)),
+        None,
+    )
+    field_seat = next((a for a in active if a.role_level == RoleLevel.FIELD_WORKER), None)
+    reports = list(complaint.resolution_reports.all())
+    latest_report = max(reports, key=lambda r: r.submitted_at) if reports else None
+
+    sla_deadline = complaint.sla_deadline_at
+    sla_state, sla_hours = "none", None
+    if sla_deadline:
+        hours = (sla_deadline - now).total_seconds() / 3600.0
+        sla_hours = abs(int(round(hours)))
+        sla_state = "overdue" if hours < 0 else "remaining"
+
+    events = []
+    for pu in complaint.progress_updates.all():
+        events.append({
+            "ts": pu.created_at, "kind": "progress",
+            "title": pu.officer_name or pu.officer_seat_id or "Progress update",
+            "detail": pu.message,
+        })
+    for rr in reports:
+        events.append({
+            "ts": rr.submitted_at, "kind": "resolution", "title": "Field resolution submitted",
+            "detail": rr.work_summary, "verdict": rr.citizen_verdict,
+            "approval": rr.admin_approval_status, "dist": rr.gps_verified_dist_m,
+        })
+    for al in complaint.audit_logs.all():
+        events.append({
+            "ts": al.created_at, "kind": "audit",
+            "title": al.action.replace("_", " ").title(), "detail": al.actor_role or "",
+        })
+    events.sort(key=lambda e: e["ts"])
+
+    step_idx = _STATUS_STEP.get(complaint.status, 0)
+    steps = [
+        {"label": (bn if lang == "bn" else en),
+         "state": "done" if i < step_idx else ("active" if i == step_idx else "todo")}
+        for i, (_k, en, bn) in enumerate(_TRACK_STEPS)
+    ]
+    return {
+        "complaint": complaint,
+        "status_label": get_status_label(complaint.status, lang),
+        "urgency_label": get_urgency_label(complaint.urgency_tier, lang),
+        "responsible": responsible, "field_seat": field_seat,
+        "sla_deadline": sla_deadline, "sla_state": sla_state, "sla_hours": sla_hours,
+        "steps": steps, "events": events, "latest_report": latest_report,
+    }
+
+
+@require_portal_login
+@require_GET
+def complaint_tracker(request, tracking_code=None):
+    """Universal complaint tracker for ALL authenticated roles.
+
+    A top search bar looks up ANY complaint by tracking code; below it a
+    role-scoped quick list (Citizen: own; Field Worker: assigned seat; GRO/
+    Officer: controlled seats; Authority: jurisdiction; Command/Super: all
+    recent; Whistleblower: code lookup only). The detail view shows a status
+    stepper, key details and a merged chronological timeline — and never renders
+    any citizen/whistleblower identity (complaints are pseudonymous by design).
+    """
+    lang = _portal_lang(request)
+    role = get_portal_role(request.user)
+    code = (tracking_code or request.GET.get("code") or "").strip().upper()
+
+    quick_list = [
+        {"tracking_code": c.tracking_code, "status": c.status,
+         "status_label": get_status_label(c.status, lang), "urgency": c.urgency_tier,
+         "summary": " ".join((c.raw_text_en or c.raw_text_bn or "").split())[:90]}
+        for c in _tracker_quicklist(request, role)
+    ]
+
+    detail = not_found = None
+    if code:
+        complaint = (
+            Complaint.objects
+            .prefetch_related("assignments", "progress_updates", "resolution_reports", "audit_logs")
+            .filter(tracking_code=code).first()
+        )
+        if complaint is not None:
+            detail = _build_tracker_detail(complaint, lang)
+        else:
+            not_found = code
+
+    return render(request, "portal/track.html", {
+        "active_nav": "track",
+        "code": code,
+        "quick_list": quick_list,
+        "detail": detail,
+        "not_found": not_found,
+        "role": role.value,
+        "is_whistleblower": role == PortalRole.WHISTLEBLOWER,
+    })
+
+
 @require_portal_roles(PortalRole.UDC_OPERATOR)
 def udc_desk(request):
     """UDC Assisted-Intake Desk for 4,500+ Union Digital Center operators with printable receipt.
@@ -1698,15 +1846,34 @@ def htmx_resolution_review(request, report_id):
             action="FIELD_RESOLUTION_APPROVED", entity_type="ResolutionReport",
             entity_id=str(report.report_id), payload={"approved_by": request.user.username},
         )
+        # 1) Notify the COMPLAINANT (the citizen who filed it): solved + verify link.
         citizen = _find_citizen_user(complaint)
         notify_users_multichannel(
             [citizen] if citizen else [], complaint,
             CitizenNotification.EventType.PENDING_VERIFY,
             f"Your grievance {complaint.tracking_code} work has been completed and approved!",
             "The field work on your grievance has been verified and approved. Please open the "
-            "Two-Key verification to confirm completion.",
+            f"Two-Key verification to confirm completion — track it at /track/{complaint.tracking_code}/.",
         )
-        ok, msg = True, f"Approved — citizen notified for {complaint.tracking_code}."
+        # 2) Notify the RESPONSIBLE person(s): assigned GRO/seat holder(s), the field
+        #    worker who did the resolution, and the approving officer (deduped by user).
+        seat_ids = set(
+            complaint.assignments.filter(is_active=True).values_list("doptor_seat_id", flat=True)
+        )
+        if report.submitted_by_seat:
+            seat_ids.add(report.submitted_by_seat)
+        seat_ids.discard("")
+        responsible = (
+            list(User.objects.filter(doptor_seat_id__in=seat_ids, is_active=True)) if seat_ids else []
+        )
+        responsible.append(request.user)  # approving / supervising officer
+        notify_users_multichannel(
+            responsible, complaint, CitizenNotification.EventType.CLOSED,
+            f"Resolved: {complaint.tracking_code} approved",
+            f"Grievance {complaint.tracking_code} has been resolved and approved. The citizen "
+            f"has been asked to verify completion — track it at /track/{complaint.tracking_code}/.",
+        )
+        ok, msg = True, f"Approved — citizen + responsible officer(s) notified for {complaint.tracking_code}."
     elif decision == "rework":
         report.admin_approval_status = ResolutionReport.AdminApprovalStatus.REWORK_REQUESTED
         report.save(update_fields=["admin_approval_status"])
@@ -2332,10 +2499,11 @@ def htmx_citizen_otp_verify(request):
 @require_portal_login
 @require_POST
 def htmx_mark_notifications_read(request):
-    """FR09: Mark citizen notifications as read (any authenticated portal user)."""
-    if request.user.is_authenticated:
-        CitizenNotification.objects.filter(user=request.user, is_read=False).update(is_read=True)
-    CitizenNotification.objects.filter(is_read=False).update(is_read=True)
+    """FR09: Mark the signed-in user's OWN notifications as read (all roles).
+
+    Strictly scoped to ``request.user`` — never touches other users' alerts.
+    """
+    CitizenNotification.objects.filter(user=request.user, is_read=False).update(is_read=True)
     return render(
         request,
         "portal/partials/action_toast.html",

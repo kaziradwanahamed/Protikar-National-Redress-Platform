@@ -38,16 +38,20 @@ def portal_i18n(request):
             if current_username and r["username"] == current_username:
                 active_demo_role = item
 
-    # FR09: Citizen Multi-Channel Notification Center
+    # FR09: per-user Multi-Channel Notification Center for EVERY authenticated role
+    # (Citizen, Field Worker, GRO/Officer, Authority Officer, Command Admin).
+    # Strictly scoped to the signed-in user — never leak another user's alerts;
+    # guests see none.
     try:
         if user and user.is_authenticated:
             notif_qs = CitizenNotification.objects.filter(user=user)
-            if not notif_qs.exists():
-                notif_qs = CitizenNotification.objects.all()
+            recent_notifications = list(
+                notif_qs.select_related("complaint").order_by("-created_at")[:8]
+            )
+            unread_notifications_count = notif_qs.filter(is_read=False).count()
         else:
-            notif_qs = CitizenNotification.objects.all()
-        recent_notifications = list(notif_qs.select_related("complaint").order_by("-created_at")[:8])
-        unread_notifications_count = notif_qs.filter(is_read=False).count()
+            recent_notifications = []
+            unread_notifications_count = 0
     except Exception:
         recent_notifications = []
         unread_notifications_count = 0
