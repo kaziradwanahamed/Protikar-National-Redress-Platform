@@ -66,7 +66,7 @@ ROLE_LABELS: dict[PortalRole, dict[str, str]] = {
     PortalRole.UDC_OPERATOR: {"en": "UDC Operator", "bn": "ইউডিসি উদ্যোক্তা"},
     PortalRole.OFFICER: {"en": "GRO / Unit Supervisor", "bn": "অনিক / ইউনিট সুপারভাইজার"},
     PortalRole.FIELD_WORKER: {"en": "Field Worker", "bn": "মাঠকর্মী"},
-    PortalRole.COMMAND: {"en": "Command / DC Arbitrator", "bn": "কমান্ড / জেলা সালিসকারী"},
+    PortalRole.COMMAND: {"en": "Command Admin", "bn": "কমান্ড অ্যাডমিন"},
     PortalRole.AUTHORITY_OFFICER: {"en": "Authority Officer", "bn": "কর্তৃপক্ষ কর্মকর্তা"},
     PortalRole.SUPER_ADMIN: {"en": "Super Admin", "bn": "সুপার অ্যাডমিন"},
 }

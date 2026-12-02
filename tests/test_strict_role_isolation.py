@@ -310,7 +310,10 @@ def test_register_rejects_super_admin_role():
     )
     assert resp.status_code == 200  # re-rendered with an error, no redirect
     assert not User.objects.filter(phone_number="+8801799900009").exists()
-    assert not User.objects.filter(is_superuser=True).exists()
+    # The form must not have minted a superuser for the attempted identifier.
+    # (A separately seeded Super Admin, +8801711100009, may legitimately exist.)
+    assert not User.objects.filter(username="+8801799900009", is_superuser=True).exists()
+    assert not User.objects.filter(phone_number="+8801799900009", is_superuser=True).exists()
 
 
 def test_register_rejects_duplicate_identifier():
